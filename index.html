@@ -515,6 +515,10 @@ footer{margin-top:24px;color:var(--muted);font-size:.78rem;max-width:90ch}
         <p class="hint" style="margin:0 0 6px">Ve todos los gastos de los proyectos que lidera, sean o no de sus centros de costo (en “Mis proyectos”).</p>
         <input type="text" id="projQ" placeholder="Buscar proyecto…" autocomplete="off">
         <div class="pick" id="projPick" style="max-height:180px"></div>
+        <div class="ph"><label class="f-l">Grupos de cuenta</label><span class="hint" id="grpPickNote"></span></div>
+        <p class="hint" style="margin:0 0 6px">Ve todos los gastos de esos grupos (por ejemplo NOMINA), de todos los centros de costo (filtro “Mis grupos”).</p>
+        <div class="pick" id="grpPick" style="max-height:180px"></div>
+        <div class="row-actions"><button type="button" class="linkbtn" id="grpRebuild">Actualizar grupos</button><span class="hint" id="grpRebuildMsg"></span></div>
         <div class="ph"><label class="f-l" for="areaQ">Áreas que puede ver</label><span class="hint" id="areaPickNote"></span></div>
         <input type="text" id="areaQ" placeholder="Buscar área…" autocomplete="off">
         <div class="row-actions"><button type="button" class="linkbtn" id="pickAll">Seleccionar visibles</button><button type="button" class="linkbtn" id="pickNone">Quitar selección</button></div>
@@ -672,6 +676,9 @@ const V_POS = KEYS.indexOf('v');
 const PR_POS = KEYS.indexOf('pr');
 /** Las filas del módulo de proyectos llevan además el área de origen. */
 const PKEYS = [...KEYS, 'ar'];
+/** Filas de los grupos de cuenta asignados a usuarios: área de origen y grupo (Grupo de la tabla de categorías). */
+const GKEYS = [...KEYS, 'ar', 'gr'];
+const GR_POS = GKEYS.length - 1;
 
 // Firestore admite documentos de hasta 1 MiB; dejamos margen.
 const MAX_CHUNK_BYTES = 850_000;
@@ -814,8 +821,81 @@ function chunkByProject(part, dims, keys, prCode) {
   return { chunks, chunkPr, prs, prl };
 }
 
+/** Bloques de los grupos de cuenta: un grupo de bloques por grupo (cada bloque lleva el nombre del grupo). */
+function chunkByGroup(part, dims, keys) {
+  const groups = new Map();
+  for (const r of part) { let g = groups.get(r[GR_POS]); if (!g) groups.set(r[GR_POS], g = []); g.push(r); }
+  const chunks = [], chunkG = [], gs = {};
+  for (const [i, list] of groups) {
+    const label = dims.gr[i];
+    const cs = chunkRows(list, dims, keys);
+    for (const c of cs) { chunks.push(c); chunkG.push(label); }
+    gs[label] = (gs[label] || 0) + cs.length;
+  }
+  return { chunks, chunkG, gs };
+}
+
+/*
+ * Grupo de cada movimiento, igual que en el tablero: área macro del centro de costo (segmentación) + código de la cuenta
+ * de Nivel 5 en la tabla de categorías; si no está para esa área macro, la de cualquier área macro.
+ * Las cuentas de Nivel 5 que dicen NIIF van siempre a DEPRECIACIONES; las que no están en la tabla, a SIN CLASIFICAR.
+ */
+const NIIF_RE = /\bNIIF\b/i;
+const normM = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+function makeGrouper(seg, cats) {
+  const macroOf = new Map((seg || []).map(r => [String(r.id), r.macro]));
+  const catm = new Map();
+  for (const r of cats || []) { catm.set(normM(r.macro) + '|' + r.code, r); if (!catm.has('*|' + r.code)) catm.set('*|' + r.code, r); }
+  return (areaId, n5) => {
+    const l = String(n5), code = l.split(' - ')[0].trim();
+    const m = macroOf.has(String(areaId)) ? macroOf.get(String(areaId)) : 'Sin clasificar';
+    const c = catm.get(normM(m) + '|' + code) || catm.get('*|' + code);
+    return NIIF_RE.test(l) ? 'DEPRECIACIONES' : c ? c.grupo : 'SIN CLASIFICAR';
+  };
+}
+
+/**
+ * Junta los movimientos de los grupos pedidos (wanted) de todos los centros de costo.
+ * add(bloque, areaLabel): bloque {keys, dims, rows} de un área (sin columna ar, se usa areaLabel) o ya combinado (con columna ar).
+ */
+function groupAcc(grouper, wanted) {
+  const dims = {}, maps = {}, rows = [];
+  for (const k of [...DIM_KEYS, 'ar', 'gr']) { dims[k] = []; maps[k] = new Map(); }
+  const gi = (k, l) => { let i = maps[k].get(l); if (i === undefined) { i = dims[k].length; dims[k].push(l); maps[k].set(l, i); } return i; };
+  function add(chunk, areaLabel) {
+    const arPos = chunk.keys.indexOf('ar'), n5Pos = chunk.keys.indexOf('n5');
+    const pos = KEYS.map(k => chunk.keys.indexOf(k));
+    const cache = new Map();
+    for (const r of chunk.rows) {
+      const ar = arPos >= 0 ? chunk.dims.ar[r[arPos]] : areaLabel;
+      const n5 = n5Pos >= 0 ? chunk.dims.n5[r[n5Pos]] : '';
+      const ck = ar + '\u0001' + n5;
+      let grp = cache.get(ck);
+      if (grp === undefined) { grp = grouper(String(ar).split(' - ')[0], n5); cache.set(ck, grp); }
+      if (!wanted.has(grp)) continue;
+      const o = new Array(GKEYS.length);
+      for (let j = 0; j < KEYS.length; j++) {
+        const k = KEYS[j], p = pos[j];
+        o[j] = DIM_KEYS.includes(k) ? gi(k, p < 0 ? '' : chunk.dims[k][r[p]]) : p < 0 ? '' : r[p];
+      }
+      o[KEYS.length] = gi('ar', ar);
+      o[GR_POS] = gi('gr', grp);
+      rows.push(o);
+    }
+  }
+  const finish = () => ({ rows: rows.length, groups: dims.gr.slice(), years: splitYears(rows, dims, GKEYS, null, true) });
+  return { add, finish };
+}
+
+/** Grupos de cuenta a partir del resultado de prepareFile (mismo orden que publicar.py). */
+function groupsFromAreas(areas, grouper, wanted) {
+  const acc = groupAcc(grouper, wanted);
+  for (const a of areas) for (const y of a.years) for (const c of y.chunks) acc.add(JSON.parse(c), `${a.id} - ${a.name}`);
+  return acc.finish();
+}
+
 /** Ordena por fecha y parte las filas por año (cada año queda como tramo continuo), con totales por mes. */
-function splitYears(rows, dims, keys, prCode = null) {
+function splitYears(rows, dims, keys, prCode = null, byGroup = false) {
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const years = [];
   for (let s = 0; s < rows.length;) {
@@ -829,7 +909,7 @@ function splitYears(rows, dims, keys, prCode = null) {
     for (const m in months) months[m] = Math.round(months[m] * 100) / 100;
     const part = rows.slice(s, e);
     years.push({ year: y, rows: part.length, total: Math.round(t * 100) / 100, months, mrows, minDate: part[0][0], maxDate: part[part.length - 1][0],
-      ...(prCode ? chunkByProject(part, dims, keys, prCode) : { chunks: chunkRows(part, dims, keys) }) });
+      ...(prCode ? chunkByProject(part, dims, keys, prCode) : byGroup ? chunkByGroup(part, dims, keys) : { chunks: chunkRows(part, dims, keys) }) });
     s = e;
   }
   return years;
@@ -1101,7 +1181,7 @@ function mergeChunks(parts) {
   return { keys: ['ar', ...KEYS], dims, rows };
 }
 
-return { COLS, REQUIRED, KEYS, DIM_KEYS, PKEYS, ACU_COLS, ACU_KEYS, prepareFile, SEG_COLS, readSegmentation, CAT_COLS, readCategories, downloadCategories, mergeChunks };
+return { COLS, REQUIRED, KEYS, DIM_KEYS, PKEYS, GKEYS, makeGrouper, groupAcc, groupsFromAreas, ACU_COLS, ACU_KEYS, prepareFile, SEG_COLS, readSegmentation, CAT_COLS, readCategories, downloadCategories, mergeChunks };
 })();
 
 /* ===== store.js ===== */
@@ -1127,7 +1207,7 @@ __m['store'] = (() => {
  */
 
 const { db, emailKey } = __m['firebase'];
-const { mergeChunks, ACU_KEYS } = __m['prep'];
+const { mergeChunks, ACU_KEYS, makeGrouper, groupAcc } = __m['prep'];
 
 const enc = new TextEncoder();
 
@@ -1378,12 +1458,16 @@ async function publishAreas(areas, { by, years, ranges = {}, onLog = () => {} })
 
 /* ---------- módulo de proyectos ---------- */
 /** Publica los meses del archivo en el módulo de proyectos (todas las filas con proyecto, de todas las áreas del archivo). */
-async function publishProjects(projects, { by, years, ranges = {}, onLog = () => {} }) {
+const publishProjects = (projects, o) => publishPieces('projects', projects, o);
+/** Publica los meses del archivo en grupos/ (movimientos de los grupos de cuenta asignados a usuarios, de todas las áreas). */
+const publishGroups = (groups, o) => publishPieces('grupos', groups, o);
+async function publishPieces(coll, projects, { by, years, ranges = {}, onLog = () => {} }) {
+  const isG = coll === 'grupos';
   const wanted = years ? [...years] : projects.years.map(x => x.year);
-  const all = (await getDocs(collection(db, 'projects'))).docs.map(d => ({ id: d.id, ...d.data() }));
+  const all = (await getDocs(collection(db, coll))).docs.map(d => ({ id: d.id, ...d.data() }));
   const drop = async p => {
     const ids = Array.from({ length: p.nChunks || 0 }, (_, i) => chunkId(null, p.version, i));
-    for (let i = 0; i < ids.length; i += 400) { const b = writeBatch(db); ids.slice(i, i + 400).forEach(c => b.delete(doc(db, 'projects', p.id, 'chunks', c))); await b.commit(); }
+    for (let i = 0; i < ids.length; i += 400) { const b = writeBatch(db); ids.slice(i, i + 400).forEach(c => b.delete(doc(db, coll, p.id, 'chunks', c))); await b.commit(); }
   };
   for (const y of wanted) {
     const s = projects.years.find(x => x.year === y);
@@ -1395,21 +1479,23 @@ async function publishProjects(projects, { by, years, ranges = {}, onLog = () =>
       for (let i = 0; i < s.chunks.length; i++) {
         const size = enc.encode(s.chunks[i]).length;
         if (ops && (bytes + size > 8_000_000 || ops >= 400)) { await batch.commit(); batch = writeBatch(db); bytes = 0; ops = 0; }
-        batch.set(doc(db, 'projects', key, 'chunks', chunkId(null, version, i)), { v: version, i, pr: s.chunkPr[i], data: s.chunks[i] });
+        batch.set(doc(db, coll, key, 'chunks', chunkId(null, version, i)), isG ? { v: version, i, g: s.chunkG[i], data: s.chunks[i] } : { v: version, i, pr: s.chunkPr[i], data: s.chunks[i] });
         bytes += size; ops++;
       }
       if (ops) await batch.commit();
-      await setDoc(doc(db, 'projects', key), { y, own: R, version, nChunks: s.chunks.length, rows: s.rows, total: s.total, months: s.months, mrows: s.mrows, minDate: s.minDate, maxDate: s.maxDate, prs: s.prs, prl: s.prl, updatedAt: serverTimestamp(), updatedBy: by });
+      await setDoc(doc(db, coll, key), { y, own: R, version, nChunks: s.chunks.length, rows: s.rows, total: s.total, months: s.months, mrows: s.mrows, minDate: s.minDate, maxDate: s.maxDate,
+        ...(isG ? { gs: s.gs } : { prs: s.prs, prl: s.prl }), updatedAt: serverTimestamp(), updatedBy: by });
     }
     // los tramos del mismo año pierden los meses que trae el archivo; si se quedan sin meses se borran
     for (const p of all) {
       if (pieceYear(p.id, p) !== y) continue;
-      if (p.id === key) { if (p.version !== version) await drop(p); if (!s) await deleteDoc(doc(db, 'projects', p.id)); continue; }
+      if (p.id === key) { if (p.version !== version) await drop(p); if (!s) await deleteDoc(doc(db, coll, p.id)); continue; }
       const own = pieceOwn(p).filter(m => !R.includes(m));
-      if (!own.length) { await drop(p); await deleteDoc(doc(db, 'projects', p.id)); }
-      else if (own.length !== pieceOwn(p).length) await setDoc(doc(db, 'projects', p.id), { own }, { merge: true });
+      if (!own.length) { await drop(p); await deleteDoc(doc(db, coll, p.id)); }
+      else if (own.length !== pieceOwn(p).length) await setDoc(doc(db, coll, p.id), { own }, { merge: true });
     }
-    onLog(`Módulo de proyectos · ${y}: ${s ? s.rows.toLocaleString('es-CO') : 0} movimientos con proyecto.`, 'ok');
+    onLog(isG ? `Grupos de cuenta · ${y}: ${s ? s.rows.toLocaleString('es-CO') : 0} movimientos (${Object.keys(s?.gs || {}).join(', ') || 'ninguno'}).`
+      : `Módulo de proyectos · ${y}: ${s ? s.rows.toLocaleString('es-CO') : 0} movimientos con proyecto.`, 'ok');
   }
 }
 
@@ -1425,8 +1511,11 @@ async function listProjects() {
  * Descarga el módulo de proyectos (todos los tramos), usando la caché del navegador para lo que no cambió.
  * lead: códigos de los proyectos que lidera el usuario; si se da, solo se descargan los bloques de esos proyectos.
  */
-async function loadProjectData(onProgress = () => {}, lead = null) {
-  const snap = await getDocs(collection(db, 'projects'));
+const loadProjectData = (onProgress = () => {}, lead = null) => loadPieces('projects', 'pr', 'prs', 'proj', onProgress, lead);
+/** Movimientos de los grupos de cuenta asignados al usuario (solo los bloques de esos grupos). */
+const loadGroupData = (onProgress = () => {}, grupos) => loadPieces('grupos', 'g', 'gs', 'grp', onProgress, grupos);
+async function loadPieces(coll, field, cntField, pre, onProgress = () => {}, lead = null) {
+  const snap = await getDocs(collection(db, coll));
   const metas = snap.docs.map(d => ({ year: d.id, ...d.data() })).sort((a, b) => a.year.localeCompare(b.year));
   const keys = new Set((await cacheKeys()) || []);
   const parts = [];
@@ -1441,17 +1530,17 @@ async function loadProjectData(onProgress = () => {}, lead = null) {
     return list;
   };
   await pool(metas, 6, async (m, idx) => {
-    const base = `proj|${m.year}|${m.version}`, chunks = collection(db, 'projects', m.year, 'chunks');
+    const base = `${pre}|${m.year}|${m.version}`, chunks = collection(db, coll, m.year, 'chunks');
     let list;
     if (!lead) list = await fetchList(base, m.nChunks, query(chunks, where('v', '==', m.version)));
     else {
       list = [];
-      for (const c of lead.filter(c => m.prs && m.prs[c])) list.push(...await fetchList(`${base}|${c}`, m.prs[c], query(chunks, where('v', '==', m.version), where('pr', '==', c))));
+      for (const c of lead.filter(c => m[cntField] && m[cntField][c])) list.push(...await fetchList(`${base}|${c}`, m[cntField][c], query(chunks, where('v', '==', m.version), where(field, '==', c))));
     }
-    const stale = [...keys].filter(x => x.startsWith(`proj|${m.year}|`) && x !== base && !x.startsWith(base + '|'));
+    const stale = [...keys].filter(x => x.startsWith(`${pre}|${m.year}|`) && x !== base && !x.startsWith(base + '|'));
     if (stale.length) cacheDel(stale);
     results[idx] = { list, own: m.own ? new Set(m.own) : null };
-    onProgress(`Cargando proyectos: ${++done} de ${metas.length} tramos…`);
+    onProgress(`Cargando ${coll === 'grupos' ? 'grupos de cuenta' : 'proyectos'}: ${++done} de ${metas.length} tramos…`);
   });
   for (const r of results) for (const d of r.list) parts.push({ areaLabel: '', chunk: ownRows(JSON.parse(d), r.own) });
   return { raw: mergeChunks(parts), years: metas };
@@ -1462,7 +1551,7 @@ async function loadProjectData(onProgress = () => {}, lead = null) {
  * Las filas de sus propias áreas ya están en raw y no se repiten; las de otros centros de costo se marcan con xo = 1
  * (solo se ven al elegir un proyecto en "Mis proyectos"). Si no tiene áreas propias, no se marcan.
  */
-function addLeadRows(raw, lead, ownIds) {
+function addLeadRows(raw, lead, ownIds, skip = null) {
   const own = new Set([...ownIds].map(String)), mark = own.size > 0;
   const pos = raw.keys.map(k => lead.keys.indexOf(k)), arP = lead.keys.indexOf('ar');
   const maps = raw.keys.map(k => {
@@ -1472,12 +1561,40 @@ function addLeadRows(raw, lead, ownIds) {
   });
   let n = 0;
   for (const r of lead.rows) {
-    if (own.has(String(lead.dims.ar[r[arP]]).split(' - ')[0])) continue;
+    if (own.has(String(lead.dims.ar[r[arP]]).split(' - ')[0]) || (skip && skip(r, lead))) continue;
     const o = pos.map((p, j) => (maps[j] ? maps[j][r[p]] : r[p]));
     if (mark) o.xo = 1;
     raw.rows.push(o); n++;
   }
   return n;
+}
+
+/** Grupos que se publican: los asignados a algún usuario (users/{correo}.grupos). */
+async function wantedGroups() {
+  const out = new Set();
+  for (const u of await listUsers()) for (const g of u.grupos || []) out.add(String(g));
+  return out;
+}
+
+/**
+ * Vuelve a armar grupos/ con todo lo publicado (todas las áreas y años). Se usa al asignar un grupo nuevo a un usuario
+ * o al cambiar la tabla de categorías o la segmentación. Lee las áreas una por una para no llenar la memoria.
+ */
+async function rebuildGroups({ by, onLog = () => {} }) {
+  const wanted = await wantedGroups();
+  const grouper = makeGrouper(await getSegmentation(), await getCategories());
+  const metas = await listAreas();
+  const acc = groupAcc(grouper, wanted), years = new Set();
+  let n = 0;
+  for (const a of metas) {
+    areaYears(a).forEach(y => years.add(String(y)));
+    if (wanted.size) { const d = await loadAreaData([a]); acc.add(d.raw, areaLabel(a)); }
+    onLog(`Revisando áreas: ${++n} de ${metas.length}…`);
+  }
+  const res = acc.finish();
+  (await getDocs(collection(db, 'grupos'))).docs.forEach(d => years.add(pieceYear(d.id, d.data())));
+  await publishGroups(res, { by, years: [...years].sort(), ranges: {}, onLog });
+  return { rows: res.rows, groups: res.groups, wanted: [...wanted] };
 }
 
 async function deleteArea(id) {
@@ -1537,13 +1654,14 @@ async function listUsers() {
   return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id));
 }
 
-async function saveUser({ email, name, role, areas, areasSel, macros, procesos, active, projects, expansion, acuerdos, lider }, by) {
+async function saveUser({ email, name, role, areas, areasSel, macros, procesos, active, projects, expansion, acuerdos, lider, grupos }, by) {
   const id = emailKey(email);
   const prev = await getDoc(doc(db, 'users', id));
   await setDoc(doc(db, 'users', id), {
     email: id, name: String(name || '').trim(), role: role === 'admin' ? 'admin' : 'viewer',
     areas: [...new Set(areas || [])].map(String), active: active !== false, projects: projects === true, expansion: expansion === true, acuerdos: acuerdos === true,
     lider: role === 'admin' ? [] : [...new Set(lider || [])].map(String),
+    grupos: role === 'admin' ? [] : [...new Set(grupos || [])].map(String),
     areasSel: [...new Set(areasSel || [])].map(String), macros: [...new Set(macros || [])], procesos: [...new Set(procesos || [])],
     updatedAt: serverTimestamp(), updatedBy: by,
     ...(prev.exists() ? {} : { createdAt: serverTimestamp(), createdBy: by }),
@@ -1601,7 +1719,7 @@ async function loadAcuerdos(ids) {
   return { rows, updatedAt: ups.length ? new Date(Math.max(...ups)) : null };
 }
 
-return { listAreas, areaLabel, getAreas, setCacheOwner, yearMonths, rowsIn, areaYears, fileMonths, loadAreaData, publishAreas, publishProjects, loadProjectData, listProjects, addLeadRows, publishAcuerdos, loadAcuerdos, deleteArea, getSegmentation, getCategories, saveCategories, saveSegmentation, procKey, effectiveAreas, resyncUsers, listUsers, saveUser, deleteUser };
+return { listAreas, areaLabel, getAreas, setCacheOwner, yearMonths, rowsIn, areaYears, fileMonths, loadAreaData, publishAreas, publishProjects, loadProjectData, loadGroupData, listProjects, addLeadRows, publishGroups, rebuildGroups, wantedGroups, publishAcuerdos, loadAcuerdos, deleteArea, getSegmentation, getCategories, saveCategories, saveSegmentation, procKey, effectiveAreas, resyncUsers, listUsers, saveUser, deleteUser };
 })();
 
 /* ===== auth-ui.js ===== */
@@ -1816,7 +1934,10 @@ const MAXL=LV[LV.length-1];
 // 7 = área macro y 8 = proceso (segmentación de centros de costo)
 // 9 = Mis proyectos (líder de proyecto): sus proyectos, con los gastos de cualquier centro de costo
 const LEAD_CODES=new Set((opts.lead||[]).map(String));
-const FLV=[7,8,0,6,...(LEAD_CODES.size?[9]:[]),...LV];
+// 10 = Mis grupos: grupos de cuenta asignados (por ejemplo NOMINA), con los gastos de cualquier centro de costo
+const GRP_NAMES=new Set((opts.grupos||[]).map(String));
+const FLV=[7,8,0,6,...(LEAD_CODES.size?[9]:[]),...(GRP_NAMES.size?[10]:[]),...LV];
+const XL=FLV.filter(l=>l===9||l===10); // filtros que dan acceso a movimientos de otros centros de costo
 D.n0 = D.ar || [''];
 D.n6 = D.pr || [''];
 D.n9 = D.n6;
@@ -1845,7 +1966,7 @@ function catIdx(mi,i5){
   let gi=cgm.get(g);if(gi===undefined){gi=CG.length;CG.push(g);cgm.set(g,gi);}
   let ti=ctm.get(g+'|'+t);if(ti===undefined){ti=CT.length;CT.push(t);CTG.push(g);ctm.set(g+'|'+t,ti);}
   v=[gi,ti];catCache.set(k,v);return v;}
-const lvName = l => l===0 ? 'Centro de costo' : l===6 ? 'Proyecto' : l===9 ? 'Mis proyectos' : l===7 ? 'Área macro' : l===8 ? 'Proceso' : l===N1L ? 'Cuenta (Nivel 1)' : l===GL ? 'Grupo' : l===TL ? 'Detalle' : 'Cuenta (Nivel 5)';
+const lvName = l => l===0 ? 'Centro de costo' : l===6 ? 'Proyecto' : l===9 ? 'Mis proyectos' : l===10 ? 'Mis grupos' : l===7 ? 'Área macro' : l===8 ? 'Proceso' : l===N1L ? 'Cuenta (Nivel 1)' : l===GL ? 'Grupo' : l===TL ? 'Detalle' : 'Cuenta (Nivel 5)';
 const MES = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
 // usuarios (no admin): solo ven las cuentas de Nivel 1 que empiezan por 5 y 7; el admin ve todas
 const USER_N1=['5','7'];
@@ -1853,11 +1974,13 @@ const N1_POS=RAW.keys.indexOf('n1');
 const N1_OK=IS_ADMIN?null:new Set(D.n1.map((l,i)=>USER_N1.includes(codeOf(l))?i:-1).filter(i=>i>=0));
 const N5_POS=RAW.keys.indexOf('n5');
 const ROWS = RAW.rows.filter(r=>(!N1_OK||N1_OK.has(r[N1_POS]))&&!N5_OUT.has(r[N5_POS])).map(r=>{const o={};RAW.keys.forEach((k,i)=>o[k]=r[i]);
-  o.n0=o.ar||0;o.n6=o.pr||0;o.n9=LEAD_IDX.has(o.n6)?o.n6:-1;o.xo=r.xo?1:0;o.n7=AR_SEG[o.n0][0];o.n8=AR_SEG[o.n0][1];{const c=catIdx(o.n7,o.n5),i5=o.n5;o['n'+GL]=c[0];o['n'+TL]=c[1];if(IS_ADMIN)o.n4=i5;}o.ym=o.d.slice(0,7);o.y=+o.d.slice(0,4);o.avl=D.av[o.av];
+  o.n0=o.ar||0;o.n6=o.pr||0;o.n9=LEAD_IDX.has(o.n6)?o.n6:-1;o.xo=r.xo?1:0;o.n7=AR_SEG[o.n0][0];o.n8=AR_SEG[o.n0][1];{const c=catIdx(o.n7,o.n5),i5=o.n5;o['n'+GL]=c[0];o['n'+TL]=c[1];if(IS_ADMIN)o.n4=i5;o.n10=GRP_NAMES.has(CG[c[0]])?c[0]:-1;}o.ym=o.d.slice(0,7);o.y=+o.d.slice(0,4);o.avl=D.av[o.av];
   return o;});
 // filas de proyectos que lidera de otros centros de costo: solo cuentan al elegir algo en "Mis proyectos"
 const HAS_XO=ROWS.some(o=>o.xo);
-const hit=(l,o,sel)=>l===9&&!sel[9].size?!o.xo:sel[l].has(o['n'+l]);
+D.n10=CG;
+// un movimiento de otro centro de costo solo cuenta si hay algo elegido en "Mis proyectos" o "Mis grupos"
+const xoBlocked=(o,sel)=>o.xo&&!XL.some(l=>sel[l].size);
 const NBASE=ROWS.reduce((a,o)=>a+(o.xo?0:1),0);
 // para el admin, D.n1 queda con los nombres de CON_CuentaNivel_1 tal como vienen en el reporte
 D['n'+GL]=CG;
@@ -1870,7 +1993,7 @@ const UNCL=(()=>{if(!IS_ADMIN||!opts.saveCats)return [];const m=new Map();
     const a=u.ar.get(o.n0)||[0,0];a[0]+=o.v;a[1]++;u.ar.set(o.n0,a);}
   return [...m.values()].sort((a,b)=>Math.abs(b.v)-Math.abs(a.v));})();
 // texto de búsqueda: se arma solo la primera vez que se busca (ahorra memoria con muchos movimientos)
-const searchOf=o=>o._s||(o._s=(FLV.filter(l=>l!==9).map(l=>D['n'+l][o['n'+l]]).join(' ')+' '+D.ter[o.ter]+' '+o.c+' '+D.pr[o.pr]+' '+(D.prod?D.prod[o.prod]:'')+' '+o.num).toLowerCase());
+const searchOf=o=>o._s||(o._s=(FLV.filter(l=>l!==9&&l!==10).map(l=>D['n'+l][o['n'+l]]).join(' ')+' '+D.ter[o.ter]+' '+o.c+' '+D.pr[o.pr]+' '+(D.prod?D.prod[o.prod]:'')+' '+o.num).toLowerCase());
 const MIND=ROWS.reduce((a,o)=>o.d<a?o.d:a,'9999'), MAXD=ROWS.reduce((a,o)=>o.d>a?o.d:a,'0000');
 function ymAdd(ym,n){let y=+ym.slice(0,4),m=+ym.slice(5)-1+n;y+=Math.floor(m/12);m=((m%12)+12)%12;return y+'-'+String(m+1).padStart(2,'0');}
 const MONTHS=[];for(let m=MIND.slice(0,7);m<=MAXD.slice(0,7);m=ymAdd(m,1))MONTHS.push(m);
@@ -1906,7 +2029,8 @@ let S=DEFAULT();
 function passBase(o,s){
   if(s.libro==='niif'&&o.avl==='Local')return false;
   if(s.libro==='local'&&o.avl==='IFRS')return false;
-  for(const l of FLV)if((s.sel[l].size||l===9&&HAS_XO)&&!hit(l,o,s.sel))return false;
+  for(const l of FLV)if(s.sel[l].size&&!s.sel[l].has(o['n'+l]))return false;
+  if(xoBlocked(o,s.sel))return false;
   if(s.ter!==null&&o.ter!==s.ter)return false;
   if(s.q&&!s.q.split(/\s+/).every(t=>searchOf(o).includes(t)))return false;
   return true;}
@@ -1919,20 +2043,22 @@ function prevWindow(s){const pf=ymAdd(s.from,-12);if(pf<MIND.slice(0,7))return n
 function selAccount(l,i,drill){const sel={...S.sel};const par=PARENT[l].get(i)||[];par.forEach((p,k)=>{if(k+1!==N1L&&sel[k+1].size&&!sel[k+1].has(p))sel[k+1]=new Set([p]);}); // un grupo puede estar en varias cuentas de Nivel 1: esa selección no se cambia
 sel[l]=new Set([i]);for(let k=l+1;k<=MAXL;k++)sel[k]=new Set();
   set({sel,lvl:drill&&l<MAXL?Math.max(S.lvl,l+1):S.lvl});}
-function clearLevel(l){const sel={...S.sel};if(l===0||l===6||l===7||l===8||l===9)sel[l]=new Set();else for(let k=l;k<=MAXL;k++)sel[k]=new Set();set({sel});}
+function clearLevel(l){const sel={...S.sel};if(l===0||l===6||l===7||l===8||l===9||l===10)sel[l]=new Set();else for(let k=l;k<=MAXL;k++)sel[k]=new Set();set({sel});}
 /* filtros cruzados: las opciones de cada filtro son los valores que tienen movimientos con TODOS los demás filtros puestos
    (área macro, proceso, centro de costo, proyecto y cuentas, en cualquier orden). Una sola pasada por las filas:
    si una fila cumple todos los filtros cuenta para todas las listas; si falla solo en uno, cuenta para la lista de ese.
    withPeriod: además solo los movimientos del periodo Desde–Hasta y del tercero elegido (lo que se muestra en las listas). */
 function facets(sel,withPeriod){
   const out={};FLV.forEach(l=>out[l]=new Set());
-  const act=FLV.filter(l=>sel[l].size||l===9&&HAS_XO);
+  const act=FLV.filter(l=>sel[l].size);
   for(const o of ROWS){
     if(S.libro==='niif'&&o.avl==='Local')continue;if(S.libro==='local'&&o.avl==='IFRS')continue;
     if(withPeriod&&(!inRange(o,S)||(S.ter!==null&&o.ter!==S.ter)))continue;
     let miss=-1,bad=false;
-    for(const k of act)if(!hit(k,o,sel)){if(miss!==-1){bad=true;break;}miss=k;}
+    for(const k of act)if(!sel[k].has(o['n'+k])){if(miss!==-1){bad=true;break;}miss=k;}
     if(bad)continue;
+    // de otro centro de costo sin nada elegido en Mis proyectos / Mis grupos: solo sirve para llenar esas dos listas
+    if(xoBlocked(o,sel)){if(miss===-1)for(const l of XL)out[l].add(o['n'+l]);continue;}
     if(miss===-1){for(const l of FLV)out[l].add(o['n'+l]);}else out[miss].add(o['n'+miss]);
   }
   return out;}
@@ -2011,7 +2137,7 @@ function syncControls(){
   [['gran',S.gran],['cmp',S.cmp],['rankN',S.rankN],['lvl',String(S.lvl)]].forEach(([id,v])=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v)));
   renderLevelSelects();
   const a=[];
-  FLV.forEach(l=>{const z=S.sel[l];if(z.size)a.push(['l'+l,lvName(l)+': '+(z.size<=2?[...z].map(i=>lab(l,i)).join(', '):z.size+({6:' proyectos',9:' proyectos',7:' áreas macro',8:' procesos',0:' centros de costo'}[l]||' cuentas'))]);});
+  FLV.forEach(l=>{const z=S.sel[l];if(z.size)a.push(['l'+l,lvName(l)+': '+(z.size<=2?[...z].map(i=>lab(l,i)).join(', '):z.size+({6:' proyectos',9:' proyectos',10:' grupos',7:' áreas macro',8:' procesos',0:' centros de costo'}[l]||' cuentas'))]);});
   if(S.ter!==null)a.push(['ter','Tercero: '+D.ter[S.ter]]);
   if(S.q)a.push(['q','Búsqueda: “'+S.q+'”']);
   $('active').innerHTML=a.map(([k,t])=>`<span class="pill"><span>${esc(t)}</span><button data-k="${k}" aria-label="Quitar filtro ${esc(t)}">×</button></span>`).join('');
@@ -2768,7 +2894,7 @@ __m['main'] = async (session) => {
 /* Página principal: acceso → áreas del usuario → (resumen para elegir áreas) → tablero. */
 const { APP } = __m['config'];
 const { requireSession, renderUserbar } = __m['auth-ui'];
-const { listAreas, getAreas, areaLabel, loadAreaData, loadProjectData, addLeadRows, loadAcuerdos, setCacheOwner, getSegmentation, getCategories, saveCategories, yearMonths } = __m['store'];
+const { listAreas, getAreas, areaLabel, loadAreaData, loadProjectData, loadGroupData, addLeadRows, loadAcuerdos, setCacheOwner, getSegmentation, getCategories, saveCategories, yearMonths } = __m['store'];
 const { startDashboard } = __m['dashboard'];
 const { renderAcuerdos } = __m['acuerdos'];
 
@@ -2918,6 +3044,9 @@ const canProj = isAdmin || profile.projects === true;
 // en su tablero de áreas tiene el filtro "Mis proyectos" con todos los gastos de esos proyectos (de cualquier centro de costo)
 const LEAD = isAdmin ? [] : (profile.lider || []).map(String);
 const canLead = LEAD.length > 0;
+// grupos de cuenta asignados (por ejemplo NOMINA): filtro "Mis grupos" con esos gastos de todos los centros de costo
+const GRUPOS = isAdmin ? [] : (profile.grupos || []).map(String);
+const canGrp = GRUPOS.length > 0;
 // Plan de Expansión: lo ven el admin y los usuarios con expansion: true; se abre con #expansion
 const EXP_IDS = (APP.expansionAreas || []).map(String);
 const canExp = EXP_IDS.length > 0 && (isAdmin || profile.expansion === true);
@@ -2926,14 +3055,14 @@ const canAcu = isAdmin || profile.acuerdos === true;
 // qué se muestra: el módulo pedido en la dirección (si lo tiene habilitado) o, por defecto, sus áreas; sin áreas, el primer módulo que tenga
 const H = location.hash;
 const mode = H === '#expansion' && canExp ? 'exp' : H === '#proyectos' && canProj ? 'proj' : H === '#acuerdos' && canAcu ? 'acu'
-  : metas.length || canLead ? 'areas' : canProj ? 'proj' : canExp ? 'exp' : canAcu ? 'acu' : 'areas';
+  : metas.length || canLead || canGrp ? 'areas' : canProj ? 'proj' : canExp ? 'exp' : canAcu ? 'acu' : 'areas';
 const expMode = mode === 'exp', projMode = mode === 'proj', acuMode = mode === 'acu';
 // nombres de los centros de costo para el módulo de acuerdos globales
 const ccLabel = new Map(metas.map(a => [a.id, areaLabel(a)]));
 const fmtUpd = d => d.toLocaleString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 // enlaces del encabezado a los otros módulos ('areas', 'proj' o 'exp' = el que se está viendo)
 const navLinks = cur => [
-  ...(cur !== 'areas' && (metas.length || canLead) ? [{ href: '#', text: 'Mis áreas' }] : []),
+  ...(cur !== 'areas' && (metas.length || canLead || canGrp) ? [{ href: '#', text: 'Mis áreas' }] : []),
   ...(cur !== 'proj' && canProj ? [{ href: '#proyectos', text: 'Módulo de proyectos' }] : []),
   ...(cur !== 'exp' && canExp ? [{ href: '#expansion', text: 'Plan de Expansión' }] : []),
   ...(cur !== 'acu' && canAcu ? [{ href: '#acuerdos', text: 'Acuerdos globales' }] : []),
@@ -3010,7 +3139,7 @@ if (expMode) {
     const ups = data.years.map(y => y.updatedAt?.toDate?.()).filter(Boolean);
     if (ups.length) $('corte').textContent = fmtUpd(new Date(Math.max(...ups)));
   }
-} else if (!metas.length && !canLead) {
+} else if (!metas.length && !canLead && !canGrp) {
   const el = status('Aún no tienes áreas asignadas',
     isAdmin
       ? 'Todavía no hay datos cargados. Ve al panel de administración para subir el reporte contable.'
@@ -3038,24 +3167,34 @@ if (expMode) {
     throw e;
   }
   // líder de proyecto: se suman los movimientos de sus proyectos de otros centros de costo (filtro "Mis proyectos")
+  let leadOk = false;
   if (canLead) {
     try {
       const pd = await loadProjectData(msg => { $('loading').querySelector('.auth-sub').textContent = msg; }, LEAD);
       addLeadRows(data.raw, pd.raw, data.areas.map(a => a.id));
+      leadOk = true;
     } catch (e) { console.warn('No se pudieron cargar los proyectos que lideras', e); }
   }
+  // grupos de cuenta: sin repetir lo de sus áreas ni lo que ya llegó por los proyectos que lidera
+  if (canGrp) {
+    try {
+      const gd = await loadGroupData(msg => { $('loading').querySelector('.auth-sub').textContent = msg; }, GRUPOS);
+      const lead = new Set(LEAD), prP = gd.raw.keys.indexOf('pr');
+      addLeadRows(data.raw, gd.raw, data.areas.map(a => a.id), leadOk ? (r, g) => lead.has(String(g.dims.pr[r[prP]] || '').split(' - ')[0]) : null);
+    } catch (e) { console.warn('No se pudieron cargar tus grupos de cuenta', e); }
+  }
   if (!data.raw.rows.length) {
-    const el = status('Sin movimientos', metas.length ? 'Tus áreas todavía no tienen datos cargados.' : 'Todavía no hay movimientos de los proyectos que lideras.');
+    const el = status('Sin movimientos', metas.length ? 'Tus áreas todavía no tienen datos cargados.' : 'Todavía no hay movimientos de tus proyectos o grupos de cuenta.');
     renderUserbar(el.querySelector('#stActions'), session);
   } else {
     const areas = data.areas;
     const one = areas.length === 1 ? areas[0] : null;
     const title = one
       ? `${APP.titlePrefix} ${APP.areaAliases[one.id] || titleCase(one.name)}`
-      : areas.length ? `${APP.titlePrefix} por área` : `${APP.titlePrefix} · Mis proyectos`;
+      : areas.length ? `${APP.titlePrefix} por área` : canLead && !canGrp ? `${APP.titlePrefix} · Mis proyectos` : canGrp && !canLead ? `${APP.titlePrefix} · ${GRUPOS.join(', ')}` : APP.titlePrefix;
     $('title').textContent = title;
     document.title = title;
-    $('eyebrow').textContent = areas.length ? 'Reporte contable · ' + (areas.length <= 3 ? areas.map(a => titleCase(a.name)).join(' · ') : `${areas.length} áreas`) : 'Proyectos que lideras';
+    $('eyebrow').textContent = areas.length ? 'Reporte contable · ' + (areas.length <= 3 ? areas.map(a => titleCase(a.name)).join(' · ') : `${areas.length} áreas`) : [canLead ? 'Proyectos que lideras' : '', canGrp ? 'Grupos: ' + GRUPOS.join(', ') : ''].filter(Boolean).join(' · ');
     renderUserbar($('userbar'), session, navLinks('areas'));
     if (usePicker) {
       $('userbar').insertAdjacentHTML('afterbegin', `<button type="button" class="linkbtn" id="pickAgain">Cambiar áreas (${areas.length})</button>`);
@@ -3063,7 +3202,7 @@ if (expMode) {
     }
     $('loading').hidden = true;
     $('app').hidden = false;
-    startDashboard(data.raw, { seg, cats, admin: isAdmin, saveCats, lead: LEAD });
+    startDashboard(data.raw, { seg, cats, admin: isAdmin, saveCats, lead: LEAD, grupos: GRUPOS });
     // fecha y hora del último cargue de datos (la más reciente entre las áreas visibles)
     const ups = areas.map(a => a.updatedAt?.toDate?.()).filter(Boolean);
     if (ups.length) {
@@ -3080,8 +3219,8 @@ __m['admin'] = async (session) => {
 /* Panel de administración: cargar el reporte contable, gestionar usuarios y áreas. */
 const { requireSession, renderUserbar } = __m['auth-ui'];
 const { emailKey, createAccount, setAccountPassword } = __m['firebase'];
-const { prepareFile, readSegmentation, readCategories, downloadCategories, COLS, REQUIRED } = __m['prep'];
-const { listAreas, areaLabel, publishAreas, publishProjects, listProjects, publishAcuerdos, deleteArea, listUsers, saveUser, deleteUser, getSegmentation, saveSegmentation, effectiveAreas, resyncUsers, procKey, getCategories, saveCategories, rowsIn, areaYears, fileMonths } = __m['store'];
+const { prepareFile, readSegmentation, readCategories, downloadCategories, COLS, REQUIRED, makeGrouper, groupsFromAreas } = __m['prep'];
+const { listAreas, areaLabel, publishAreas, publishProjects, listProjects, publishGroups, rebuildGroups, publishAcuerdos, deleteArea, listUsers, saveUser, deleteUser, getSegmentation, saveSegmentation, effectiveAreas, resyncUsers, procKey, getCategories, saveCategories, rowsIn, areaYears, fileMonths } = __m['store'];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3293,6 +3432,9 @@ $('publish').addEventListener('click', async () => {
     if (years.size) {
       await publishAreas(PREPARED.areas, { by: me, years, ranges: PREPARED.ranges, onLog: log });
       if (PREPARED.projects) await publishProjects(PREPARED.projects, { by: me, years, ranges: PREPARED.ranges, onLog: log });
+      // grupos de cuenta asignados a usuarios (por ejemplo NOMINA): sus movimientos de todos los centros de costo
+      const wantedG = new Set(USERS.flatMap(u => u.grupos || []).map(String));
+      if (wantedG.size) await publishGroups(groupsFromAreas(PREPARED.areas, makeGrouper(SEG, CATS), wantedG), { by: me, years, ranges: PREPARED.ranges, onLog: log });
     }
     if (PREPARED.acuerdos && PREPARED.acuerdos.rows) await publishAcuerdos(PREPARED.acuerdos, { by: me, onLog: log });
     log('Datos publicados. Los usuarios verán la información nueva al recargar el tablero.', 'ok');
@@ -3396,7 +3538,7 @@ $('catSave').addEventListener('click', async () => {
   try {
     await saveCategories(CAT_NEW, me);
     CATS = CAT_NEW; CAT_NEW = null;
-    $('catPreview').innerHTML = '<p class="file-info">Categorías guardadas. Los usuarios las verán al recargar el tablero.</p>';
+    $('catPreview').innerHTML = '<p class="file-info">Categorías guardadas. Los usuarios las verán al recargar el tablero.' + (USERS.some(u => (u.grupos || []).length) ? ' Como hay usuarios con grupos de cuenta, pulsa “Actualizar grupos” en la pestaña Usuarios.' : '') + '</p>';
     renderCatInfo();
   } catch (e) { $('catPreview').innerHTML = `<p class="err">${esc(e.code === 'permission-denied' ? 'Sin permiso para guardar. Revisa las reglas de Firestore.' : e.message)}</p>`; $('catSave').disabled = false; }
 });
@@ -3455,6 +3597,28 @@ function renderProjPicker() {
 $('projQ').addEventListener('input', renderProjPicker);
 $('uProj').addEventListener('change', renderProjPicker);
 $('projPick').addEventListener('change', e => { const c = e.target; if (c.type === 'checkbox') { c.checked ? leadSel.add(c.value) : leadSel.delete(c.value); renderProjPicker(); } });
+// grupos de cuenta: los de la tabla de categorías (+ DEPRECIACIONES) y los ya asignados
+let grpSel = new Set();
+function renderGroupPicker() {
+  const off = $('uRole').value === 'admin';
+  const names = [...new Set([...CATS.map(r => r.grupo).filter(Boolean), 'DEPRECIACIONES', ...grpSel])];
+  names.sort((a, b) => (grpSel.has(b) - grpSel.has(a)) || a.localeCompare(b, 'es'));
+  $('grpPick').innerHTML = names.map(g => `<label><input type="checkbox" value="${esc(g)}"${grpSel.has(g) ? ' checked' : ''}${off ? ' disabled' : ''}><span>${esc(g)}</span><span class="pick-n">${CATS.filter(r => r.grupo === g).length || ''}</span></label>`).join('')
+    || '<p class="hint">Carga la tabla de categorías (pestaña Áreas) para ver los grupos.</p>';
+  $('grpPickNote').textContent = off ? 'Los administradores ven todo.' : grpSel.size ? `${grpSel.size} grupo(s)` : '';
+}
+$('grpPick').addEventListener('change', e => { const c = e.target; if (c.type === 'checkbox') { c.checked ? grpSel.add(c.value) : grpSel.delete(c.value); renderGroupPicker(); } });
+$('uRole').addEventListener('change', renderGroupPicker);
+$('grpRebuild').addEventListener('click', async () => {
+  const b = $('grpRebuild'), msg = t => { $('grpRebuildMsg').textContent = t; };
+  b.disabled = true;
+  try {
+    const r = await rebuildGroups({ by: me, onLog: t => msg(t) });
+    msg(r.wanted.length ? `Listo: ${r.rows.toLocaleString('es-CO')} movimientos de ${r.wanted.join(', ')}.` : 'Ningún usuario tiene grupos asignados.');
+  } catch (e) { msg(e.code === 'permission-denied' ? 'Sin permiso. Publica las reglas nuevas de Firestore.' : e.message); }
+  b.disabled = false;
+});
+
 async function refreshProjects() { try { PROJS = await listProjects(); } catch { PROJS = []; } renderProjPicker(); }
 $('areaPick').addEventListener('change', e => { const c = e.target; if (c.type === 'checkbox') { c.checked ? pickSel.add(c.value) : pickSel.delete(c.value); renderAreaPicker(); } });
 $('pickAll').addEventListener('click', () => { $('areaPick').querySelectorAll('label:not([hidden]) input').forEach(c => pickSel.add(c.value)); renderAreaPicker(); });
@@ -3471,6 +3635,8 @@ function fillForm(u) {
   $('uExp').checked = !!u?.expansion;
   $('uAcu').checked = !!u?.acuerdos;
   leadSel = new Set((u?.lider || []).map(String));
+  grpSel = new Set((u?.grupos || []).map(String));
+  renderGroupPicker();
   $('projQ').value = '';
   renderProjPicker();
   pickSel = new Set((u?.areasSel ?? u?.areas ?? []).map(String));
@@ -3501,8 +3667,10 @@ $('userForm').addEventListener('submit', async e => {
   const role = $('uRole').value, active = $('uActive').checked;
   if (email === me && (role !== 'admin' || !active)) return say('No puedes quitarte el rol de administrador ni desactivarte a ti mismo.', 'err');
   const projects = $('uProj').checked, expansion = $('uExp').checked, acuerdos = $('uAcu').checked;
-  const lider = [...leadSel];
-  if (role !== 'admin' && !pickSel.size && !macroSel.size && !procSel.size && !projects && !expansion && !acuerdos && !lider.length) return say('Asigna al menos un área macro, un proceso, un centro de costo, un proyecto que lidere o uno de los módulos.', 'err');
+  const lider = [...leadSel], grupos = [...grpSel];
+  if (role !== 'admin' && !pickSel.size && !macroSel.size && !procSel.size && !projects && !expansion && !acuerdos && !lider.length && !grupos.length) return say('Asigna al menos un área macro, un proceso, un centro de costo, un proyecto que lidere, un grupo de cuenta o uno de los módulos.', 'err');
+  // grupos nuevos (que nadie más tenía): hay que armar sus datos con lo ya publicado
+  const newG = role === 'admin' ? [] : grupos.filter(g => !USERS.some(u => (u.grupos || []).includes(g)));
   if (!editing && USERS.some(u => u.id === email)) return say('Ese correo ya existe. Edítalo desde la lista.', 'err');
   const pass = $('uPass').value.trim();
   const cur = $('uCur').value;
@@ -3527,13 +3695,14 @@ $('userForm').addEventListener('submit', async e => {
       }
     }
     const sel = role === 'admin' ? { areasSel: [], macros: [], procesos: [] } : { areasSel: [...pickSel], macros: [...macroSel], procesos: [...procSel] };
-    await saveUser({ email, name: $('uName').value, role, areas: role === 'admin' ? [] : effectiveAreas(sel, SEG), ...sel, active, projects, expansion, acuerdos, lider }, me);
+    await saveUser({ email, name: $('uName').value, role, areas: role === 'admin' ? [] : effectiveAreas(sel, SEG), ...sel, active, projects, expansion, acuerdos, lider, grupos }, me);
     const wasNew = !editing;
     await refreshUsers();
     await refreshAreas();
     if (wasNew) fillForm(null);
     if (!wasNew) { $('uCur').value = ''; $('uPass').value = ''; }
-    say(wasNew ? `Usuario ${email} creado con la contraseña ${pass}. Compártesela por un canal privado.` : pass ? `Cambios guardados. Nueva contraseña de ${email}: ${pass}. Compártesela por un canal privado.` : 'Cambios guardados.', 'ok');
+    say((wasNew ? `Usuario ${email} creado con la contraseña ${pass}. Compártesela por un canal privado.` : pass ? `Cambios guardados. Nueva contraseña de ${email}: ${pass}. Compártesela por un canal privado.` : 'Cambios guardados.')
+      + (newG.length ? ` Pulsa “Actualizar grupos” para preparar los datos de ${newG.join(', ')} (tarda unos minutos).` : ''), 'ok');
   } catch (err) { say(err.code === 'permission-denied' ? 'Sin permiso para guardar. Revisa las reglas de Firestore.' : err.message, 'err'); }
 });
 
@@ -3543,11 +3712,11 @@ async function refreshUsers() {
   $('usersBody').innerHTML = USERS.map(u => `<tr>
       <td>${esc(u.id)}${u.id === me ? ' <span class="tag">tú</span>' : ''}<div class="hint">${esc(u.name || '')}</div></td>
       <td>${u.role === 'admin' ? '<span class="tag admin">Administrador</span>' : 'Usuario'}</td>
-      <td class="areas-cell">${u.projects && u.role !== 'admin' ? '<span class="tag new">Módulo de proyectos</span> ' : ''}${u.expansion && u.role !== 'admin' ? '<span class="tag new">Plan de Expansión</span> ' : ''}${u.acuerdos && u.role !== 'admin' ? '<span class="tag new">Acuerdos globales</span> ' : ''}${(u.lider || []).length && u.role !== 'admin' ? `<span class="tag new" title="${esc(u.lider.map(id => projName.get(id) || id).join(' · '))}">Líder de ${u.lider.length === 1 ? esc(projName.get(u.lider[0]) || u.lider[0]) : u.lider.length + ' proyectos'}</span> ` : ''}${u.role === 'admin' ? '<span class="hint">Todas</span>' : [
+      <td class="areas-cell">${u.projects && u.role !== 'admin' ? '<span class="tag new">Módulo de proyectos</span> ' : ''}${u.expansion && u.role !== 'admin' ? '<span class="tag new">Plan de Expansión</span> ' : ''}${u.acuerdos && u.role !== 'admin' ? '<span class="tag new">Acuerdos globales</span> ' : ''}${(u.lider || []).length && u.role !== 'admin' ? `<span class="tag new" title="${esc(u.lider.map(id => projName.get(id) || id).join(' · '))}">Líder de ${u.lider.length === 1 ? esc(projName.get(u.lider[0]) || u.lider[0]) : u.lider.length + ' proyectos'}</span> ` : ''}${(u.grupos || []).length && u.role !== 'admin' ? `<span class="tag new" title="Grupos de cuenta">Grupo${u.grupos.length > 1 ? 's' : ''}: ${esc(u.grupos.join(', '))}</span> ` : ''}${u.role === 'admin' ? '<span class="hint">Todas</span>' : [
         ...(u.macros || []).map(m => `<span class="tag admin" title="Área macro">${esc(m)}</span>`),
         ...(u.procesos || []).map(k => `<span class="tag on" title="Proceso">${esc(k.replace('|', ' › '))}</span>`),
         ...(u.areasSel ?? u.areas ?? []).map(id => `<span class="tag" title="${esc(names.get(id) || id)}">${esc(names.get(id) || id + ' (sin datos)')}</span>`),
-      ].join(' ') + ((u.areas || []).length ? `<div class="hint">${(u.areas || []).length} centro(s) de costo en total</div>` : '') || (u.projects || u.expansion || u.acuerdos || (u.lider || []).length ? '' : '<span class="warn">Sin áreas</span>')}</td>
+      ].join(' ') + ((u.areas || []).length ? `<div class="hint">${(u.areas || []).length} centro(s) de costo en total</div>` : '') || (u.projects || u.expansion || u.acuerdos || (u.lider || []).length || (u.grupos || []).length ? '' : '<span class="warn">Sin áreas</span>')}</td>
       <td>${u.active === false ? '<span class="tag off">Inactivo</span>' : '<span class="tag on">Activo</span>'}</td>
       <td class="r nowrap"><button type="button" class="btn sm" data-edit="${esc(u.id)}">Editar</button>${u.id === me ? '' : ` <button type="button" class="btn sm" data-del-user="${esc(u.id)}">Eliminar</button>`}</td></tr>`).join('');
   $('usersCount').textContent = USERS.length;
