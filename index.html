@@ -184,6 +184,33 @@ footer{margin-top:24px;color:var(--muted);font-size:.78rem;max-width:90ch}
 .prod-pop tfoot td{font-weight:700;background:var(--surface-2);position:sticky;bottom:0}
 .seg-pick{max-height:170px}
 .levels .lv-break{flex-basis:100%;height:0}
+/* Tipo de gasto: OPEX / CAPEX, a la derecha de la primera fila de filtros */
+.levels .tg{margin-left:auto}
+.tg-seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:3px;gap:3px}
+.tg-seg button{font:inherit;font-family:var(--display);font-size:.95rem;font-weight:800;letter-spacing:.04em;border:0;background:transparent;color:var(--ink-2);padding:6px 22px;border-radius:6px;cursor:pointer;min-height:34px}
+.tg-seg button[aria-pressed="true"]{background:var(--gold);color:#2b2b2a}
+/* CAPEX: sus filtros reemplazan a los de OPEX en la misma barra; el selector OPEX/CAPEX queda a la derecha */
+.filters.is-capex>:not(#levels):not(#capexF){display:none!important}
+.filters.is-capex #levels{width:auto;margin-left:auto}
+.filters.is-capex #levels>:not(.tg){display:none!important}
+.cx-f{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;flex:1 1 640px;min-width:0}
+.cx-f .cx-break{flex-basis:100%;height:0}
+.cx-f select{width:210px;max-width:100%}
+.cx-f .f.grow{flex:1 1 220px}
+.cx-f input[type=search]{width:100%}
+.capex-view .kpis{margin-top:18px}
+.capex-view h2{font-size:1.02rem}
+.capex-view tr[data-cc],.capex-view tr[data-pr],.capex-view tr[data-cl]{cursor:pointer}
+.capex-view tr[data-cc]:hover td,.capex-view tr[data-pr]:hover td,.capex-view tr[data-cl]:hover td{background:var(--surface-2)}
+.capex-view .cx-g td,.capex-view .cx-g th{padding:6px 8px}
+.capex-view .cx-g .cx-bar{min-width:90px}
+.capex-view tfoot td{font-weight:700;background:var(--surface-2);position:sticky;bottom:0}
+.cx-bar{display:flex;align-items:center;gap:6px;min-width:110px}
+.cx-bar i{flex:1;height:6px;border-radius:3px;background:var(--line);position:relative;overflow:hidden}
+.cx-bar i b{position:absolute;inset:0 auto 0 0;background:var(--accent)}
+.cx-bar span{font-family:var(--mono);font-size:.74rem;color:var(--ink-2);min-width:42px;text-align:right}
+.cx-empty{padding:24px;text-align:center}
+@media (max-width:600px){.levels .tg{margin-left:0}}
 /* detalle de movimientos: columnas fijas para que la tabla quepa sin desplazamiento horizontal */
 #tbl{table-layout:fixed;min-width:860px;font-size:.78rem}
 #tbl th{white-space:normal;line-height:1.3}
@@ -367,10 +394,12 @@ footer{margin-top:24px;color:var(--muted);font-size:.78rem;max-width:90ch}
     <div class="f"><label for="proj">Proyecto</label><select id="proj"></select></div>
     <div class="f grow"><label for="q">Buscar</label><input type="search" id="q" placeholder="Cuenta, tercero, comentario…" autocomplete="off"></div>
     <div class="f"><span class="lbl">&nbsp;</span><button class="btn" id="reset">Limpiar filtros</button></div>
+    <div class="cx-f" id="capexF" hidden></div>
     <div class="levels" id="levels"></div>
     <div class="active-filters" id="active"></div>
   </div>
 
+  <div class="capex-view acu" id="capexView" hidden aria-label="CAPEX"></div>
   <section class="kpis" id="kpis" aria-label="Indicadores"></section>
   <section class="insights" id="insights" aria-label="Hallazgos"></section>
 
@@ -471,11 +500,12 @@ footer{margin-top:24px;color:var(--muted);font-size:.78rem;max-width:90ch}
       <h2>1. Elige el reporte</h2>
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="Elegir archivo de Excel">
         <b>Arrastra aquí el Excel o haz clic para elegirlo</b>
-        <span class="hint">.csv, .xlsx o .xls · CSV de gastos o CSV de acuerdos globales (se reconocen solos)</span>
+        <span class="hint">.csv, .xlsx o .xls · CSV de gastos, de acuerdos globales o de CAPEX (se reconocen solos)</span>
       </div>
       <input type="file" id="file" accept=".xlsx,.xls,.csv" hidden>
       <p class="note">Columnas obligatorias: <span id="reqCols"></span>. Opcionales: <code>CON_Comentario_Com</code>, <code>Pro_Producto_Nom</code>, <code>CON_Tercero</code>, <code>CON_Proyecto</code>, <code>CON_AreaValoracion</code>. El archivo se procesa en tu navegador; solo se suben los datos que usa el tablero.</p>
       <p class="note">Acuerdos globales: sube su CSV aparte (o un Excel con hoja de gastos y hoja de acuerdos). El tablero reconoce cada archivo por sus encabezados: el de acuerdos lleva <code>SEM_FechaContablizacion</code>, <code>SEM_Total</code> y <code>PRO_Producto</code> (opcionales: <code>SEM_CEN_IdCentroCostos</code>, <code>CON_Tercero</code>, <code>SEM_TER_IdTercero</code>, <code>SEM_PRO_IdProducto</code>, <code>SEM_Cantidad</code>). Los acuerdos de los años que trae el archivo reemplazan a los publicados de esos años.</p>
+      <p class="note">CAPEX: sube el CSV de activos fijos (<code>df_activos_niif_unicos.csv</code>). Se reconoce por <code>TFIN_NumActivoFijo</code>; usa además <code>Capitalización_Importe</code>, <code>TFIN_FechaContabilizacion</code>, <code>CUA_CentroCosto</code> y, si vienen, <code>CUA_Clasificación</code>, descripción, proyecto, vida útil, costo y depreciación. Cada carga reemplaza todo el CAPEX; los activos sin centro de costo no se cargan.</p>
       <p class="note">Los datos se guardan por área y por año. Al publicar, solo se reemplazan los años que marques, en las áreas que vienen en el archivo; lo demás no se toca. Así puedes cargar una vez el histórico (hasta 2025) y cada día solo el archivo de 2026.</p>
     </div>
     <div class="panel">
@@ -1057,6 +1087,56 @@ function readAcuerdos(rows, X) {
  * Lee el archivo (.csv de cualquier tamaño, o .xlsx/.xls) y lo prepara por área.
  * Devuelve { areas: [{id, name, rows, total, minDate, maxDate, years:[{year, rows, total, minDate, maxDate, chunks}]}], skipped, missing, rowsRead, sheet }.
  */
+/* ---------- CAPEX: activos fijos (un activo por fila), aparte de los gastos ---------- */
+const CAPEX_COLS = {
+  id: 'TFIN_NumActivoFijo', cap: 'Capitalización_Importe', d: 'TFIN_FechaContabilizacion', desc: 'TFIN_DescripcionActivo',
+  cc: 'CUA_CentroCosto', ccn: 'CUA_NombreCentroCosto', pr: 'CUA_Proyecto', prn: 'CUA_NombreProyecto',
+  cl: 'CUA_Clasificación', vu: 'CUA_VidaUtil', vur: 'CUA_VidaUtilRestante', costo: 'CUA_Costo', dacum: 'CUA_CostoDepreciadoAcumulado', dpend: 'CUA_CostoDepreciadoPendiente',
+};
+const CAPEX_REQUIRED = ['id', 'cap', 'd', 'cc'];
+/** Orden de columnas de cada activo guardado (si = 1: viene en el saldo inicial, la primera fecha del archivo). */
+const CAPEX_KEYS = ['id', 'desc', 'd', 'si', 'cap', 'pr', 'prn', 'vu', 'vur', 'costo', 'dacum', 'dpend', 'cl'];
+// encabezados comparados sin tildes, mayúsculas ni signos (aguanta "Capitalización" con o sin tilde)
+const hKey = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Un CSV es de CAPEX si trae el número de activo fijo. */
+const isCapexHeader = h => h.map(hKey).includes(hKey(CAPEX_COLS.id));
+
+/** Lee el CSV de activos fijos (filas como arreglos, la primera es el encabezado) y lo agrupa por centro de costo. Los activos sin centro de costo se omiten. */
+function readCapex(rows, X) {
+  const h = (rows[0] || []).map(hKey);
+  const ix = Object.fromEntries(Object.entries(CAPEX_COLS).map(([k, c]) => [k, h.indexOf(hKey(c))]));
+  const missing = CAPEX_REQUIRED.filter(k => ix[k] < 0).map(k => CAPEX_COLS[k]);
+  if (missing.length) return { missing, byCC: [], rows: 0 };
+  const list = [];
+  let sinCC = 0, sinFecha = 0, minDate = '9999', maxDate = '0000';
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || !r.length) continue;
+    const cell = k => (ix[k] < 0 ? '' : str(r[ix[k]]));
+    const nOf = k => { const x = ix[k] < 0 ? NaN : num(r[ix[k]]); return Number.isFinite(x) ? r2(x) : null; };
+    const id = cell('id');
+    if (!id) continue;
+    const cc = areaIdOf(r[ix.cc]);
+    if (!cc || cc === '0') { sinCC++; continue; }
+    const d = toISO(r[ix.d], X);
+    if (!d) { sinFecha++; continue; }
+    const vu = nOf('vu'), vur = nOf('vur');
+    list.push({ cc, ccn: cell('ccn'), id, desc: cell('desc'), d, si: 0, cap: nOf('cap') || 0, pr: cell('pr'), prn: cell('prn'), cl: cell('cl'),
+      vu: vu == null ? null : Math.round(vu), vur: vur == null ? null : Math.round(vur), costo: nOf('costo'), dacum: nOf('dacum'), dpend: nOf('dpend') });
+    if (d < minDate) minDate = d;
+    if (d > maxDate) maxDate = d;
+  }
+  // saldo inicial: los activos con la primera fecha del archivo (el cargue inicial al sistema, no compras de ese mes)
+  let nSi = 0, siTotal = 0, total = 0;
+  const byCC = new Map();
+  for (const o of list) {
+    if (o.d === minDate) { o.si = 1; nSi++; siTotal += o.cap; } else total += o.cap;
+    if (!byCC.has(o.cc)) byCC.set(o.cc, { cc: o.cc, name: o.ccn, rows: [] });
+    byCC.get(o.cc).rows.push(CAPEX_KEYS.map(k => o[k]));
+  }
+  return { missing: [], rows: list.length, skipped: sinCC + sinFecha, sinCC, sinFecha, clases: new Set(list.map(o => o.cl).filter(Boolean)).size, minDate, maxDate, nSi, siTotal: r2(siTotal), total: r2(total), byCC: [...byCC.values()] };
+}
+
 /** Lee un CSV pequeño completo como filas (se usa para el CSV de acuerdos globales). */
 async function csvRows(file) {
   let text = new TextDecoder(await detectEncoding(file)).decode(await file.arrayBuffer());
@@ -1086,8 +1166,14 @@ async function csvHead(file) {
 async function prepareFile(file, onProgress = () => {}) {
   try {
     if (/\.csv$/i.test(file.name) || file.type === 'text/csv') {
+      const head = await csvHead(file);
+      // CSV de CAPEX (activos fijos): se reconoce por el número de activo fijo
+      if (isCapexHeader(head)) {
+        const capex = { ...readCapex(await csvRows(file), null), sheet: file.name };
+        return { areas: [], skipped: { sinArea: 0, sinFecha: 0, sinValor: 0 }, missing: [], rowsRead: 0, sheet: '', acuerdos: null, capex };
+      }
       // CSV de acuerdos globales (archivo aparte del de gastos): se reconoce por sus encabezados
-      if (isAcuHeader(await csvHead(file))) {
+      if (isAcuHeader(head)) {
         const acuerdos = { ...readAcuerdos(await csvRows(file), null), sheet: file.name };
         return { areas: [], skipped: { sinArea: 0, sinFecha: 0, sinValor: 0 }, missing: [], rowsRead: 0, sheet: '', acuerdos };
       }
@@ -1214,7 +1300,7 @@ function mergeChunks(parts) {
   return { keys: ['ar', ...KEYS], dims, rows };
 }
 
-return { COLS, REQUIRED, KEYS, DIM_KEYS, PKEYS, GKEYS, makeGrouper, groupAcc, groupsFromAreas, ACU_COLS, ACU_KEYS, ACU_NOCC, prepareFile, SEG_COLS, readSegmentation, CAT_COLS, readCategories, downloadCategories, mergeChunks };
+return { COLS, REQUIRED, KEYS, DIM_KEYS, PKEYS, GKEYS, makeGrouper, groupAcc, groupsFromAreas, ACU_COLS, ACU_KEYS, ACU_NOCC, CAPEX_KEYS, prepareFile, SEG_COLS, readSegmentation, CAT_COLS, readCategories, downloadCategories, mergeChunks };
 })();
 
 /* ===== store.js ===== */
@@ -1240,7 +1326,7 @@ __m['store'] = (() => {
  */
 
 const { db, emailKey } = __m['firebase'];
-const { mergeChunks, ACU_KEYS, makeGrouper, groupAcc } = __m['prep'];
+const { mergeChunks, ACU_KEYS, CAPEX_KEYS, makeGrouper, groupAcc } = __m['prep'];
 
 const enc = new TextEncoder();
 
@@ -1752,7 +1838,44 @@ async function loadAcuerdos(ids) {
   return { rows, updatedAt: ups.length ? new Date(Math.max(...ups)) : null };
 }
 
-return { listAreas, areaLabel, getAreas, setCacheOwner, yearMonths, rowsIn, areaYears, fileMonths, loadAreaData, publishAreas, publishProjects, loadProjectData, loadGroupData, listProjects, addLeadRows, publishGroups, rebuildGroups, wantedGroups, publishAcuerdos, loadAcuerdos, deleteArea, getSegmentation, getCategories, saveCategories, saveSegmentation, procKey, effectiveAreas, resyncUsers, listUsers, saveUser, deleteUser };
+/* ---------- CAPEX (activos fijos) ----------
+ * capex/{centro de costo} → { cc, name, keys, data (JSON con los activos), rows, total, updatedAt, updatedBy }
+ * Cada carga reemplaza todo el CAPEX. Lo lee el admin y quien tenga el centro de costo en sus áreas (igual que los gastos). */
+async function publishCapex(cx, { by, onLog = () => {} }) {
+  const fresh = new Map(cx.byCC.map(x => [x.cc, x]));
+  const iC = CAPEX_KEYS.indexOf('cap'), iS = CAPEX_KEYS.indexOf('si');
+  for (const d of (await getDocs(collection(db, 'capex'))).docs) if (!fresh.has(d.id)) await deleteDoc(doc(db, 'capex', d.id));
+  for (const [id, x] of fresh) {
+    const data = JSON.stringify(x.rows);
+    if (enc.encode(data).length > ACU_MAX_BYTES) throw new Error(`Los activos del centro de costo ${id} (${x.rows.length}) superan el tamaño máximo de un documento de Firestore.`);
+    await setDoc(doc(db, 'capex', id), {
+      cc: id, name: x.name || '', keys: CAPEX_KEYS, data, rows: x.rows.length,
+      total: Math.round(x.rows.reduce((t, r) => t + (r[iS] ? 0 : r[iC] || 0), 0) * 100) / 100,
+      updatedAt: serverTimestamp(), updatedBy: by,
+    });
+  }
+  onLog(`CAPEX: ${cx.rows.toLocaleString('es-CO')} activos en ${fresh.size} centro(s) de costo. Reemplaza todo el CAPEX anterior.`, 'ok');
+}
+
+/** Activos de CAPEX: de los centros de costo indicados o, sin ids, de todos (admin). */
+async function loadCapex(ids) {
+  let docs = [];
+  if (ids) {
+    await pool(ids.map(String), 10, async id => {
+      try { const snap = await getDoc(doc(db, 'capex', id)); if (snap.exists()) docs.push({ id, ...snap.data() }); }
+      catch { /* sin permiso: se omite */ }
+    });
+  } else docs = (await getDocs(collection(db, 'capex'))).docs.map(d => ({ id: d.id, ...d.data() }));
+  const rows = [];
+  for (const d of docs) {
+    const K = d.keys || CAPEX_KEYS;
+    for (const a of acuRowsOf(d)) { const o = { cc: d.id, ccn: d.name || '' }; K.forEach((k, i) => { o[k] = a[i]; }); rows.push(o); }
+  }
+  const ups = docs.map(d => d.updatedAt?.toDate?.()).filter(Boolean);
+  return { rows, updatedAt: ups.length ? new Date(Math.max(...ups)) : null };
+}
+
+return { listAreas, areaLabel, getAreas, setCacheOwner, yearMonths, rowsIn, areaYears, fileMonths, loadAreaData, publishAreas, publishProjects, loadProjectData, loadGroupData, listProjects, addLeadRows, publishGroups, rebuildGroups, wantedGroups, publishAcuerdos, loadAcuerdos, publishCapex, loadCapex, deleteArea, getSegmentation, getCategories, saveCategories, saveSegmentation, procKey, effectiveAreas, resyncUsers, listUsers, saveUser, deleteUser };
 })();
 
 /* ===== auth-ui.js ===== */
@@ -2134,6 +2257,21 @@ function quickRange(k){const last=MONTHS[MONTHS.length-1];
   if(k==='all')return[MONTHS[0],last];if(k==='12m')return[ymAdd(last,-11),last];
   return[(k+'-01'<MONTHS[0]?MONTHS[0]:k+'-01'),(k+'-12'>last?last:k+'-12')];}
 let OPEN=null,OPEN_Q='',UNCL_EL=null,ucSync=null;
+// Tipo de gasto: OPEX = lo de siempre (cuentas de Nivel 1 que empiezan por 5 y 7); CAPEX = inversiones (base aparte)
+let TIPO='opex',CAPEX_DONE=false;
+const tipoHtml=()=>!opts.capex?'':`<div class="f tg"><span class="lbl">Tipo de gasto</span><div class="tg-seg" role="group" aria-label="Tipo de gasto">${[['opex','OPEX','Gastos y costos de operación (cuentas 5 y 7)'],['capex','CAPEX','Inversiones (gasto de capital)']].map(([v,t,ti])=>`<button type="button" data-tipo="${v}" aria-pressed="${TIPO===v}" title="${ti}">${t}</button>`).join('')}</div></div>`;
+async function applyTipo(){
+  const cap=TIPO==='capex';
+  if(cap){OPEN=null;closePop();}
+  document.querySelector('.filters').classList.toggle('is-capex',cap);
+  $('capexF').hidden=!cap;$('capexView').hidden=!cap;
+  ['kpis','insights'].forEach(id=>{$(id).hidden=cap;});
+  document.querySelector('.wrap > .grid').hidden=cap;
+  // la primera vez que se abre CAPEX se descargan sus activos (solo los de los centros de costo del usuario)
+  if(cap&&!CAPEX_DONE){CAPEX_DONE=true;$('capexView').innerHTML='<p class="hint cx-empty">Cargando los activos de CAPEX…</p>';
+    try{await opts.capex($('capexF'),$('capexView'));}
+    catch(e){CAPEX_DONE=false;$('capexView').innerHTML=`<p class="err cx-empty">No se pudo cargar CAPEX: ${esc(e.code==='permission-denied'?'sin permiso. Avísale al administrador.':e.message)}</p>`;}}
+}
 function renderLevelSelects(){
   const prevList=document.querySelector('.ms-list'),scroll=prevList?prevList.scrollTop:0;
   const ae=document.activeElement;const focusId=ae&&ae.closest&&ae.closest('#levels')?ae.id:null;
@@ -2143,7 +2281,7 @@ function renderLevelSelects(){
     if(l===0&&!MULTI_AREA)continue;
     if((l===7||l===8)&&(!SEGM.size||!MULTI_AREA))continue;
     if(l===6&&!D.n6.some(Boolean))continue;
-    if(l===LV[0])html+='<div class="lv-break" aria-hidden="true"></div>'; // las cuentas (Grupo › Detalle › Cuenta) van en su propia fila
+    if(l===LV[0])html+=tipoHtml()+'<div class="lv-break" aria-hidden="true"></div>'; // las cuentas (Grupo › Detalle › Cuenta) van en su propia fila
     const nm=lvName(l);
     const ids=optionsFor(l,S.sel,F),sel=S.sel[l];
     const txt=!sel.size?`Todas (${ids.length})`:sel.size===1?lab(l,[...sel][0]):`${sel.size} de ${ids.length} seleccionadas`;
@@ -2621,6 +2759,8 @@ $('quick').addEventListener('click',e=>{const b=e.target.closest('button');if(!b
 ['gran','rankN','cmp'].forEach(id=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(b)set({[id]:b.dataset.v});}));
 $('lvl').addEventListener('click',e=>{const b=e.target.closest('button');if(b)set({lvl:+b.dataset.v});});
 $('levels').addEventListener('click',e=>{
+  const tg=e.target.closest('[data-tipo]');
+  if(tg){if(TIPO!==tg.dataset.tipo){TIPO=tg.dataset.tipo;renderLevelSelects();applyTipo();}return;}
   const b=e.target.closest('.ms-btn');
   if(b){const l=+b.closest('.ms').dataset.l;OPEN=OPEN===l?null:l;OPEN_Q='';renderLevelSelects();if(OPEN!==null)$('msq'+l).focus();return;}
   const act=e.target.closest('[data-act]');
@@ -2922,14 +3062,303 @@ function renderAcuerdos(host, rows, { ccName = id => id, intro = '' } = {}) {
 return { renderAcuerdos };
 })();
 
+/* ===== capex.js ===== */
+__m['capex'] = (() => {
+/* CAPEX: inversiones en activos fijos (un activo por fila), aparte de los gastos (OPEX). No se suma a sus totales. */
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const nf0 = new Intl.NumberFormat('es-CO');
+const nf1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nfy = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
+const fCOP = v => (v < 0 ? '−' : '') + '$' + nf0.format(Math.abs(Math.round(v || 0)));
+const fM = v => (v < 0 ? '−' : '') + '$' + nf1.format(Math.abs(v || 0) / 1e6);
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const fD = d => (d ? `${+d.slice(8, 10)} ${MES[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}` : '');
+const fYM = ym => `${MES[+ym.slice(5, 7) - 1]} ${ym.slice(2, 4)}`;
+const fRange = ([a, b]) => (a === b ? fYM(a) : `${fYM(a)} – ${fYM(b)}`);
+const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const addM = (ym, n) => { const t = +ym.slice(0, 4) * 12 + (+ym.slice(5, 7) - 1) + n; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
+const monthsIn = (a, b) => { const out = []; for (let m = a; m <= b; m = addM(m, 1)) out.push(m); return out; };
+const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const sum = (rs, k) => rs.reduce((t, r) => t + (r[k] || 0), 0);
+const pct = (a, b) => (b ? a / b : null);
+/** Vida útil (en meses) como texto: "5 años", "6 meses". */
+const vuLabel = m => (m == null ? 'Sin dato' : m < 12 ? `${m} ${m === 1 ? 'mes' : 'meses'}` : `${nfy.format(m / 12)} años`);
+const restTxt = m => (m == null ? '' : m <= 0 ? 'Depreciado' : m < 12 ? `quedan ${m} ${m === 1 ? 'mes' : 'meses'}` : `quedan ${nfy.format(m / 12)} años`);
+// periodos de la gráfica: mes, trimestre o año
+const pKey = (ym, g) => (g === 'M' ? ym : g === 'Q' ? `${ym.slice(0, 4)}-T${Math.ceil(+ym.slice(5, 7) / 3)}` : ym.slice(0, 4));
+const pLabel = (k, g) => (g === 'M' ? fYM(k) : g === 'Q' ? k.replace('-T', ' T') : k);
+const pRange = (k, g) => (g === 'M' ? [k, k] : g === 'Y' ? [`${k}-01`, `${k}-12`]
+  : (q => [`${k.slice(0, 4)}-${String(q * 3 - 2).padStart(2, '0')}`, `${k.slice(0, 4)}-${String(q * 3).padStart(2, '0')}`])(+k.slice(-1)));
+function tokens() {
+  const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue('--' + n).trim();
+  return { ink: g('ink'), ink2: g('ink-2'), muted: g('muted'), line: g('line'), surface: g('surface'), accent: g('accent'), other: g('other'), s: [1, 2, 3, 4, 5, 6, 7].map(i => g('s' + i)) };
+}
+const tipBox = T => ({ trigger: 'item', confine: true, backgroundColor: T.surface, borderColor: T.line, borderWidth: 1, textStyle: { color: T.ink, fontSize: 12 }, extraCssText: 'box-shadow:0 4px 16px rgb(0 0 0 / .14);border-radius:8px;max-width:400px;white-space:normal;' });
+const tipRow = (a, b, st = '') => `<div style="display:flex;justify-content:space-between;gap:16px;${st}"><span>${a}</span><span style="font-variant-numeric:tabular-nums;white-space:nowrap">${b}</span></div>`;
+const barPct = p => (p == null ? '' : `<div class="cx-bar" title="${nf1.format(p * 100)} % depreciado"><i><b style="width:${Math.min(100, Math.max(0, p * 100))}%"></b></i><span>${nf0.format(Math.round(p * 100))} %</span></div>`);
+
+/**
+ * Vista CAPEX: filtros en fHost (la barra de filtros del tablero) y el contenido en host.
+ * rows: [{cc, id, desc, d, si, cap, pr, prn, vu, vur, costo, dacum, dpend}]
+ *   cap = valor capitalizado (inversión) en la fecha d; si = 1: saldo inicial (cargue inicial de activos, no es inversión de ese mes)
+ *   costo, dacum, dpend = costo, depreciación acumulada y valor en libros del activo hoy; vu / vur = vida útil y vida restante en meses
+ */
+function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt = null } = {}) {
+  const SEG = new Map(seg.map(r => [String(r.id), r]));
+  rows.forEach(r => {
+    const s = SEG.get(String(r.cc));
+    r.mac = s ? s.macro : 'Sin clasificar'; r.pro = s ? s.proceso : 'Sin clasificar';
+    r.ccL = ccName(r.cc); r.prL = r.pr ? (r.prn && r.prn !== r.pr ? `${r.pr} - ${r.prn}` : r.pr) : '';
+    // "-" = sin dato (no puede ser "" porque es el valor de "Todos" en los filtros)
+    r.vuK = r.vu == null ? '-' : String(r.vu); r.vuL = vuLabel(r.vu); r.ym = String(r.d).slice(0, 7);
+    // clasificación del activo (CUA_Clasificación), sin el " NIIF" del final
+    r.clK = r.cl || '-'; r.clL = r.cl ? String(r.cl).replace(/\s+NIIF\s*$/i, '') : 'Sin clasificación';
+    r._q = norm([r.id, r.desc, r.ccL, r.prL, r.clL, r.d].join(' '));
+  });
+  const multi = new Set(rows.map(r => r.cc)).size > 1;
+  const minYM = rows.reduce((m, r) => (r.ym < m ? r.ym : m), '9999-12'), maxYM = rows.reduce((m, r) => (r.ym > m ? r.ym : m), '0000-01');
+  const MONTHS = monthsIn(minYM, maxYM), years = [...new Set(MONTHS.map(m => m.slice(0, 4)))];
+  const SI = rows.filter(r => r.si), siD = SI.length ? SI[0].d : null;
+  // vidas útiles en orden (cada una con un color fijo en la gráfica)
+  const VUS = [...new Set(rows.map(r => r.vuK))].sort((a, b) => (a === '-' ? 1 : b === '-' ? -1 : a - b));
+  // eje de la gráfica y del resumen: la clasificación del activo (como el Grupo en OPEX); si el archivo no la trae, la vida útil
+  const HAS_CL = rows.some(r => r.cl);
+  const clTot = new Map(); rows.forEach(r => clTot.set(r.clK, (clTot.get(r.clK) || 0) + (r.cap || 0)));
+  const CLS = [...clTot.keys()].sort((a, b) => (a === '-' ? 1 : b === '-' ? -1 : clTot.get(b) - clTot.get(a)));
+  const SK = HAS_CL ? 'clK' : 'vuK', SFID = HAS_CL ? 'cxCl' : 'cxVu', ORDER = HAS_CL ? CLS : VUS;
+  const sLab = k => (HAS_CL ? (k !== '-' ? String(k).replace(/\s+NIIF\s*$/i, '') : 'Sin clasificación') : vuLabel(k === '-' ? null : +k));
+  const sel = (id, t) => `<div class="f"><label for="${id}">${t}</label><select id="${id}"></select></div>`;
+  const mOpts = MONTHS.map(m => `<option value="${m}">${fYM(m)}</option>`).join('');
+  fHost.innerHTML = `
+    <div class="f"><span class="lbl">Periodo rápido</span><div class="seg" id="cxQuick">${[['all', 'Todo'], ['12m', 'Últimos 12 meses'], ...years.map(y => [y, y])].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="false">${t}</button>`).join('')}</div></div>
+    <div class="f"><label for="cxFrom">Desde</label><select id="cxFrom">${mOpts}</select></div>
+    <div class="f"><label for="cxTo">Hasta</label><select id="cxTo">${mOpts}</select></div>
+    <div class="f grow"><label for="cxQ">Buscar</label><input type="search" id="cxQ" placeholder="Activo, descripción, proyecto…" autocomplete="off"></div>
+    <div class="f"><span class="lbl">&nbsp;</span><button type="button" class="btn" id="cxReset">Limpiar filtros</button></div>
+    <div class="cx-break" aria-hidden="true"></div>
+    ${multi ? sel('cxMac', 'Área macro') + sel('cxPro', 'Proceso') + sel('cxCC', 'Centro de costo') : ''}${HAS_CL ? sel('cxCl', 'Clasificación') : ''}${sel('cxPr', 'Proyecto')}${sel('cxVu', 'Vida útil')}`;
+  const hasPr = rows.some(r => r.pr);
+  host.innerHTML = `
+    <section class="kpis" id="cxK" aria-label="Indicadores de CAPEX"></section>
+    <div class="grid">
+      <section class="panel span-12">
+        <div class="ph"><div><h2 id="cxChT">Inversión en activos fijos</h2><div class="sub" id="cxChS"></div></div>
+          <div class="seg" id="cxGran"><button type="button" data-v="M" aria-pressed="false">Mes</button><button type="button" data-v="Q" aria-pressed="true">Trimestre</button><button type="button" data-v="Y" aria-pressed="false">Año</button></div></div>
+        <div class="legend" id="cxLeg" aria-label="Vida útil (clic para filtrar)"></div>
+        <div class="chart" id="cxCh" style="height:340px"></div>
+      </section>
+      ${HAS_CL ? `<section class="panel span-7"><div class="ph"><div><h2>Por clasificación</h2><div class="sub">Clic en una fila para filtrar.</div></div></div><div class="tbl-wrap" style="max-height:340px" id="cxClT"></div></section>` : ''}
+      <section class="panel ${HAS_CL ? 'span-5' : 'span-12'}">
+        <div class="ph"><div><h2>Valor en libros por año de fin de vida útil</h2><div class="sub">Lo que falta por depreciar de los activos filtrados, según el año en que terminan su vida útil. Esa depreciación se verá en OPEX (grupo DEPRECIACIONES).</div></div></div>
+        <div class="chart" id="cxLife" style="height:300px"></div>
+      </section>
+      ${multi || hasPr ? `<section class="panel span-12"><div class="ph"><div><h2 id="cxGrT"></h2><div class="sub">Clic en una fila para filtrar.</div></div></div><div class="tbl-wrap" style="max-height:340px" id="cxGr"></div></section>` : ''}
+      ${multi && hasPr ? `<section class="panel span-12" id="cxPrP"><div class="ph"><div><h2>Por proyecto</h2><div class="sub">Clic en una fila para filtrar.</div></div></div><div class="tbl-wrap" style="max-height:340px" id="cxPrT"></div></section>` : ''}
+      <section class="panel span-12">
+        <div class="ph"><div><h2 id="cxDetT">Activos</h2><div class="sub">Costo, depreciación acumulada y valor en libros: estado actual de cada activo${updatedAt ? ` (archivo cargado el ${updatedAt.toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })})` : ''}.</div></div></div>
+        <div class="tbl-wrap" style="max-height:620px"><table><thead id="cxHead"></thead><tbody id="cxBody"></tbody><tfoot id="cxFoot"></tfoot></table></div>
+      </section>
+    </div>
+    <footer>Fuente: activos fijos NIIF (TFIN_MovimientosActivosFijos + TFIN_CuadroActivosFijos) cargados por el administrador. Inversión: Capitalización_Importe en su fecha de contabilización. ${siD ? `Los activos con fecha ${fD(siD)} son el saldo inicial (cargue de los activos al sistema) y no se cuentan como inversión de ese mes. ` : ''}CAPEX es aparte de los gastos (OPEX): no se suma a sus totales.</footer>`;
+
+  const $ = id => document.getElementById(id);
+  $('cxFrom').value = minYM; $('cxTo').value = maxYM;
+  let gran = MONTHS.length > 36 ? 'Q' : 'M';
+  const chart = echarts.init($('cxCh'), null, { renderer: 'canvas' }), life = echarts.init($('cxLife'), null, { renderer: 'canvas' });
+  new ResizeObserver(() => chart.resize()).observe($('cxCh'));
+  new ResizeObserver(() => life.resize()).observe($('cxLife'));
+  const setPeriod = (a, b) => { $('cxFrom').value = a < minYM ? minYM : a > maxYM ? maxYM : a; $('cxTo').value = b > maxYM ? maxYM : b < minYM ? minYM : b; };
+  // filtros de lista: clave de la fila y texto de cada opción
+  const FIL = [['cxMac', 'mac', r => r.mac], ['cxPro', 'pro', r => r.pro], ['cxCC', 'cc', r => r.ccL], ['cxCl', 'clK', r => r.clL], ['cxPr', 'pr', r => r.prL], ['cxVu', 'vuK', r => r.vuL]].filter(([id]) => $(id));
+  const fillSel = (id, key, lab, rs) => {
+    const cnt = new Map(), txt = new Map();
+    rs.forEach(r => { const k = r[key]; if (k === '') return; cnt.set(k, (cnt.get(k) || 0) + 1); txt.set(k, lab(r)); });
+    const keys = [...cnt.keys()].sort((a, b) => (key === 'vuK' ? VUS.indexOf(a) - VUS.indexOf(b) : key === 'clK' ? CLS.indexOf(a) - CLS.indexOf(b) : String(txt.get(a)).localeCompare(String(txt.get(b)), 'es', { numeric: true })));
+    const el = $(id), prev = el.value;
+    el.innerHTML = `<option value="">Todos (${keys.length})</option>` + keys.map(k => `<option value="${esc(k)}">${esc(txt.get(k))} · ${nf0.format(cnt.get(k))}</option>`).join('');
+    el.value = cnt.has(prev) ? prev : '';
+    el.classList.toggle('on', !!el.value);
+  };
+
+  const draw = () => {
+    const T = tokens();
+    if ($('cxFrom').value > $('cxTo').value) { const f = $('cxFrom').value; $('cxFrom').value = $('cxTo').value; $('cxTo').value = f; }
+    const from = $('cxFrom').value, to = $('cxTo').value, full = from === minYM && to === maxYM;
+    const terms = norm($('cxQ').value).split(/\s+/).filter(Boolean);
+    const okP = r => r.ym >= from && r.ym <= to, okQ = r => terms.every(t => r._q.includes(t));
+    // cada lista muestra lo que queda con los demás filtros (dos pasadas por si una elección deja de existir)
+    for (let k = 0; k < 2; k++) {
+      const v = Object.fromEntries(FIL.map(([id, key]) => [key, $(id).value]));
+      const pass = (r, skip) => FIL.every(([, key]) => key === skip || v[key] === '' || String(r[key]) === v[key]);
+      FIL.forEach(([id, key, lab]) => fillSel(id, key, lab, rows.filter(r => okP(r) && okQ(r) && pass(r, key))));
+    }
+    const v = Object.fromEntries(FIL.map(([id, key]) => [key, $(id).value]));
+    const passAll = r => FIL.every(([, key]) => v[key] === '' || String(r[key]) === v[key]) && okQ(r);
+    const noPer = rows.filter(passAll);
+    const set = noPer.filter(okP).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.id.localeCompare(b.id)));
+    const inv = set.filter(r => !r.si), siSet = set.filter(r => r.si);
+    $('cxReset').disabled = !(FIL.some(([id]) => $(id).value) || !full || terms.length);
+    const l12 = addM(maxYM, -11);
+    $('cxQuick').querySelectorAll('button').forEach(b => {
+      const k = b.dataset.v, on = k === 'all' ? full : k === '12m' ? from === (l12 < minYM ? minYM : l12) && to === maxYM
+        : from === (`${k}-01` < minYM ? minYM : `${k}-01`) && to === (`${k}-12` > maxYM ? maxYM : `${k}-12`);
+      b.setAttribute('aria-pressed', on);
+    });
+
+    // ---- indicadores ----
+    const tInv = sum(inv, 'cap'), tCo = sum(set, 'costo'), tDa = sum(set, 'dacum'), tDp = sum(set, 'dpend');
+    $('cxK').innerHTML = `
+      <div class="kpi"><span class="eyebrow">Inversión del periodo</span><span class="v">${fM(tInv)}</span><span class="s">${fCOP(tInv)} · ${fRange([from, to])}${siSet.length ? ' · sin saldo inicial' : ''}</span></div>
+      <div class="kpi"><span class="eyebrow">Activos nuevos</span><span class="v">${nf0.format(inv.length)}</span><span class="s">${siSet.length ? `+ ${nf0.format(siSet.length)} del saldo inicial (${fM(sum(siSet, 'cap'))} MM)` : `capitalizados en ${fRange([from, to])}`}</span></div>
+      <div class="kpi"><span class="eyebrow">Costo de los activos</span><span class="v">${fM(tCo)}</span><span class="s">${nf0.format(set.length)} activo(s) · costo hoy</span></div>
+      <div class="kpi"><span class="eyebrow">Depreciación acumulada</span><span class="v">${fM(tDa)}</span><span class="s">${tCo ? nf1.format(tDa / tCo * 100) + ' % del costo' : '—'}</span></div>
+      <div class="kpi"><span class="eyebrow">Valor en libros</span><span class="v">${fM(tDp)}</span><span class="s">por depreciar · ${tCo ? nf1.format(tDp / tCo * 100) + ' % del costo' : '—'}</span></div>`;
+
+    // ---- gráfica de inversión: barras por periodo, apiladas por clasificación (o vida útil), sin el saldo inicial ----
+    $('cxGran').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === gran));
+    const keys = [...new Set(monthsIn(from, to).map(m => pKey(m, gran)))];
+    const vus = ORDER.filter(k => inv.some(r => r[SK] === k));
+    // colores fijos: las 7 primeras (de mayor inversión) con color; el resto y "sin clasificación" en gris
+    const colorOf = k => { const i = ORDER.indexOf(k); return k === '-' && HAS_CL || i >= T.s.length ? T.other : T.s[i]; };
+    const cell = new Map();
+    inv.forEach(r => { const c = r[SK] + '|' + pKey(r.ym, gran); if (!cell.has(c)) cell.set(c, []); cell.get(c).push(r); });
+    const series = vus.map(k => ({
+      name: sLab(k), vuK: k, type: 'bar', stack: 'a', barMaxWidth: keys.length > 40 ? 12 : 42,
+      data: keys.map(p => Math.round(sum(cell.get(k + '|' + p) || [], 'cap'))),
+      itemStyle: { color: colorOf(k), borderColor: T.surface, borderWidth: 1 }, emphasis: { focus: 'series' },
+    }));
+    if (series.length) series[series.length - 1].itemStyle.borderRadius = [3, 3, 0, 0];
+    $('cxLeg').innerHTML = vus.map(k => { const t = sum(inv.filter(r => r[SK] === k), 'cap');
+      return `<button type="button" class="chip" data-vu="${esc(k)}" aria-pressed="true" title="Clic para ${v[SK] ? 'quitar el filtro' : 'ver solo esta ' + (HAS_CL ? 'clasificación' : 'vida útil')}"><i style="background:${colorOf(k)}"></i>${HAS_CL ? '' : 'Vida útil '}${esc(sLab(k))}<span class="pct">${tInv ? nf1.format(t / tInv * 100) + ' %' : ''}</span></button>`; }).join('');
+    $('cxChT').textContent = `Inversión en activos fijos por ${gran === 'M' ? 'mes' : gran === 'Q' ? 'trimestre' : 'año'}`;
+    $('cxChS').textContent = `${fRange([from, to])} · por ${HAS_CL ? 'clasificación' : 'vida útil'} del activo.${siSet.length ? ` No incluye el saldo inicial del ${fD(siD)} (${nf0.format(siSet.length)} activos, ${fCOP(sum(siSet, 'cap'))}).` : ''} Clic en una barra para ver ese periodo; en la leyenda, para filtrar una ${HAS_CL ? 'clasificación' : 'vida útil'}.`;
+    chart.setOption({
+      animationDuration: 300,
+      grid: { left: 8, right: 16, top: 16, bottom: keys.length > 30 ? 56 : 28, containLabel: true },
+      tooltip: { ...tipBox(T), formatter: p => {
+        const s = series[p.seriesIndex], rs = (cell.get(s.vuK + '|' + keys[p.dataIndex]) || []).slice().sort((a, b) => b.cap - a.cap);
+        return `<div style="font-weight:600;margin-bottom:4px">${pLabel(keys[p.dataIndex], gran)} · ${HAS_CL ? '' : 'vida útil '}${esc(s.name)}</div>`
+          + rs.slice(0, 8).map(r => tipRow(`${esc(r.id)} · ${esc(short(r.desc || '', 34))}`, fCOP(r.cap))).join('')
+          + (rs.length > 8 ? tipRow(`<span style="color:${T.muted}">${rs.length - 8} más</span>`, fCOP(sum(rs.slice(8), 'cap'))) : '')
+          + tipRow(`Total (${nf0.format(rs.length)} activos)`, fCOP(p.value), `border-top:1px solid ${T.line};margin-top:4px;padding-top:4px;font-weight:600`);
+      } },
+      xAxis: { type: 'category', triggerEvent: true, data: keys.map(k => pLabel(k, gran)), axisLine: { lineStyle: { color: T.line } }, axisTick: { show: false }, axisLabel: { color: T.muted, fontSize: 11, hideOverlap: true } },
+      yAxis: { type: 'value', axisLabel: { color: T.muted, fontSize: 11, formatter: x => '$' + nf0.format(x / 1e6) }, splitLine: { lineStyle: { color: T.line, opacity: .7 } } },
+      dataZoom: [{ type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false },
+        ...(keys.length > 30 ? [{ type: 'slider', height: 18, bottom: 6, borderColor: T.line, fillerColor: T.line + '66', handleStyle: { color: T.surface, borderColor: T.muted }, textStyle: { color: T.muted } }] : [])],
+      series,
+    }, true);
+    chart.off('click');
+    chart.on('click', p => {
+      const i = p.componentType === 'xAxis' ? keys.map(k => pLabel(k, gran)).indexOf(p.value) : p.dataIndex;
+      if (i == null || i < 0) return;
+      const [a, b] = pRange(keys[i], gran);
+      setPeriod(a, b);
+      if (p.componentType === 'series' && $(SFID)) $(SFID).value = series[p.seriesIndex].vuK;
+      if (gran === 'Y') gran = 'M';
+      draw();
+    });
+
+    // ---- valor en libros por año en que termina la vida útil (desde hoy, con la vida restante) ----
+    const now = new Date(), nowYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const byY = new Map();
+    set.forEach(r => { if (!(r.dpend > 0)) return; const y = r.vur > 0 ? addM(nowYM, r.vur).slice(0, 4) : nowYM.slice(0, 4);
+      const e = byY.get(y) || { v: 0, n: 0, rs: [] }; e.v += r.dpend; e.n++; e.rs.push(r); byY.set(y, e); });
+    const ly = [...byY.keys()].sort();
+    life.setOption({
+      animationDuration: 300,
+      grid: { left: 8, right: 16, top: 16, bottom: 28, containLabel: true },
+      tooltip: { ...tipBox(T), formatter: p => { const e = byY.get(ly[p.dataIndex]), rs = e.rs.slice().sort((a, b) => b.dpend - a.dpend);
+        return `<div style="font-weight:600;margin-bottom:4px">Terminan su vida útil en ${ly[p.dataIndex]}</div>`
+          + rs.slice(0, 8).map(r => tipRow(`${esc(r.id)} · ${esc(short(r.desc || '', 34))}`, fCOP(r.dpend))).join('')
+          + (rs.length > 8 ? tipRow(`<span style="color:${T.muted}">${rs.length - 8} más</span>`, fCOP(sum(rs.slice(8), 'dpend'))) : '')
+          + tipRow(`Valor en libros (${nf0.format(e.n)} activos)`, fCOP(e.v), `border-top:1px solid ${T.line};margin-top:4px;padding-top:4px;font-weight:600`); } },
+      xAxis: { type: 'category', data: ly, axisLine: { lineStyle: { color: T.line } }, axisTick: { show: false }, axisLabel: { color: T.muted, fontSize: 11, hideOverlap: true } },
+      yAxis: { type: 'value', axisLabel: { color: T.muted, fontSize: 11, formatter: x => '$' + nf0.format(x / 1e6) }, splitLine: { lineStyle: { color: T.line, opacity: .7 } } },
+      series: [{ type: 'bar', barMaxWidth: 36, data: ly.map(y => Math.round(byY.get(y).v)), itemStyle: { color: T.accent, borderRadius: [3, 3, 0, 0] } }],
+      graphic: ly.length ? [] : [{ type: 'text', left: 'center', top: 'middle', style: { text: 'Sin valor por depreciar con estos filtros', fill: T.muted, fontSize: 13 } }],
+    }, true);
+
+    // ---- resúmenes por centro de costo y por proyecto ----
+    const grpTable = (key, lab, attr, title, head) => {
+      const m = new Map();
+      set.forEach(r => { const k = r[key]; if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push(r); });
+      const list = [...m].map(([k, rs]) => ({ k, lab: lab(rs[0]), rs, inv: sum(rs.filter(r => !r.si), 'cap'), co: sum(rs, 'costo'), da: sum(rs, 'dacum'), dp: sum(rs, 'dpend') })).sort((a, b) => b.co - a.co || b.inv - a.inv);
+      if (!list.length) return `<p class="hint cx-empty">Sin activos ${title} con estos filtros.</p>`;
+      return `<table class="cx-g"><thead><tr><th>${head}</th><th class="r">Activos</th><th class="r">Inversión</th><th class="r">Costo</th><th class="r">Valor en libros</th><th>Depreciado</th></tr></thead><tbody>
+        ${list.map(x => `<tr ${attr}="${esc(x.k)}"><td>${key === 'clK' ? `<i class="sw" style="background:${colorOf(x.k)}"></i>` : ''}${esc(x.lab)}</td><td class="r num">${nf0.format(x.rs.length)}</td><td class="r num">${x.inv ? fCOP(x.inv) : '—'}</td><td class="r num">${fCOP(x.co)}</td><td class="r num">${fCOP(x.dp)}</td><td>${barPct(pct(x.da, x.co))}</td></tr>`).join('')}
+        </tbody></table>`;
+    };
+    if ($('cxGr')) {
+      const byCC = multi;
+      $('cxGrT').textContent = byCC ? 'Por centro de costo' : 'Por proyecto';
+      $('cxGr').innerHTML = byCC ? grpTable('cc', r => r.ccL, 'data-cc', 'por centro de costo', 'Centro de costo') : grpTable('pr', r => r.prL, 'data-pr', 'con proyecto', 'Proyecto');
+    }
+    if ($('cxPrT')) $('cxPrT').innerHTML = grpTable('pr', r => r.prL, 'data-pr', 'con proyecto', 'Proyecto');
+    if ($('cxClT')) $('cxClT').innerHTML = grpTable('clK', r => r.clL, 'data-cl', 'con clasificación', 'Clasificación');
+
+    // ---- detalle de activos ----
+    $('cxDetT').textContent = `Activos (${nf0.format(set.length)})`;
+    const showCC = multi && !v.cc;
+    $('cxHead').innerHTML = `<tr><th>Activo</th><th>Fecha</th>${showCC ? '<th>Centro de costo</th>' : ''}${HAS_CL ? '<th>Clasificación</th>' : ''}<th>Proyecto</th><th>Vida útil</th><th class="r">Inversión</th><th class="r">Costo</th><th class="r">Dep. acumulada</th><th class="r">Valor en libros</th><th>Depreciado</th></tr>`;
+    $('cxBody').innerHTML = set.map(r => `<tr>
+      <td><b>${esc(r.id)}</b><span class="hint">${esc(r.desc)}</span></td>
+      <td class="num">${esc(r.d)}${r.si ? '<span class="hint">Saldo inicial</span>' : ''}</td>${showCC ? `<td>${esc(r.ccL)}</td>` : ''}
+      ${HAS_CL ? `<td>${esc(r.clL)}</td>` : ''}<td>${esc(r.prL)}</td><td class="num">${esc(r.vuL)}${r.vur != null ? `<span class="hint">${restTxt(r.vur)}</span>` : ''}</td>
+      <td class="r num">${r.si ? '<span class="hint">—</span>' : fCOP(r.cap)}</td><td class="r num">${r.costo == null ? '' : fCOP(r.costo)}</td>
+      <td class="r num">${r.dacum == null ? '' : fCOP(r.dacum)}</td><td class="r num">${r.dpend == null ? '' : fCOP(r.dpend)}</td><td>${barPct(pct(r.dacum, r.costo))}</td></tr>`).join('')
+      || `<tr><td colspan="11" class="hint">No hay activos con estos filtros.</td></tr>`;
+    $('cxFoot').innerHTML = set.length ? `<tr><td colspan="${(showCC ? 5 : 4) + (HAS_CL ? 1 : 0)}">Total</td><td class="r num">${fCOP(tInv)}</td><td class="r num">${fCOP(tCo)}</td><td class="r num">${fCOP(tDa)}</td><td class="r num">${fCOP(tDp)}</td><td>${barPct(pct(tDa, tCo))}</td></tr>` : '';
+  };
+
+  let qT;
+  fHost.addEventListener('change', e => { if (e.target.tagName === 'SELECT') draw(); });
+  $('cxQ').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(draw, 200); });
+  $('cxQuick').addEventListener('click', e => {
+    const b = e.target.closest('button[data-v]');
+    if (!b) return;
+    const k = b.dataset.v;
+    if (k === 'all') setPeriod(minYM, maxYM); else if (k === '12m') setPeriod(addM(maxYM, -11), maxYM); else setPeriod(`${k}-01`, `${k}-12`);
+    draw();
+  });
+  $('cxReset').addEventListener('click', () => {
+    FIL.forEach(([id]) => { $(id).value = ''; });
+    setPeriod(minYM, maxYM);
+    $('cxQ').value = '';
+    draw();
+  });
+  $('cxGran').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { gran = b.dataset.v; draw(); } });
+  $('cxLeg').addEventListener('click', e => {
+    const b = e.target.closest('.chip[data-vu]');
+    if (!b || !$(SFID)) return;
+    $(SFID).value = $(SFID).value === b.dataset.vu ? '' : b.dataset.vu;
+    draw();
+  });
+  host.addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-cc], tr[data-pr], tr[data-cl]');
+    if (!tr) return;
+    if (tr.dataset.cl != null) $('cxCl').value = $('cxCl').value === tr.dataset.cl ? '' : tr.dataset.cl;
+    else if (tr.dataset.cc != null && $('cxCC')) $('cxCC').value = $('cxCC').value === tr.dataset.cc ? '' : tr.dataset.cc;
+    else if (tr.dataset.pr != null) $('cxPr').value = $('cxPr').value === tr.dataset.pr ? '' : tr.dataset.pr;
+    draw();
+    $('cxK').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => setTimeout(draw, 50));
+  draw();
+}
+
+return { renderCapex };
+})();
+
 /* ===== main.js ===== */
 __m['main'] = async (session) => {
 /* Página principal: acceso → áreas del usuario → (resumen para elegir áreas) → tablero. */
 const { APP } = __m['config'];
 const { requireSession, renderUserbar } = __m['auth-ui'];
-const { listAreas, getAreas, areaLabel, loadAreaData, loadProjectData, loadGroupData, addLeadRows, loadAcuerdos, setCacheOwner, getSegmentation, getCategories, saveCategories, yearMonths } = __m['store'];
+const { listAreas, getAreas, areaLabel, loadAreaData, loadProjectData, loadGroupData, addLeadRows, loadAcuerdos, loadCapex, setCacheOwner, getSegmentation, getCategories, saveCategories, yearMonths } = __m['store'];
 const { startDashboard } = __m['dashboard'];
 const { renderAcuerdos } = __m['acuerdos'];
+const { renderCapex } = __m['capex'];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3236,7 +3665,19 @@ if (expMode) {
     }
     $('loading').hidden = true;
     $('app').hidden = false;
-    startDashboard(data.raw, { seg, cats, admin: isAdmin, saveCats, lead: LEAD, grupos: GRUPOS });
+    // CAPEX (botón junto a OPEX): activos fijos de los centros de costo que está viendo; se descargan al abrirlo
+    const capex = !areas.length ? null : async (fHost, host) => {
+      const all = isAdmin && areas.length === metas.length;
+      const cx = await loadCapex(all ? null : areas.map(a => a.id));
+      if (!cx.rows.length) {
+        fHost.innerHTML = '';
+        host.innerHTML = `<p class="hint cx-empty">Todavía no hay activos de CAPEX cargados para ${areas.length === 1 ? 'esta área' : 'tus áreas'}.</p>`;
+        return;
+      }
+      const names = new Map(cx.rows.map(r => [r.cc, r.ccn]));
+      renderCapex(fHost, host, cx.rows, { seg, ccName: id => ccLabel.get(id) || (names.get(id) ? `${id} - ${names.get(id)}` : id), updatedAt: cx.updatedAt });
+    };
+    startDashboard(data.raw, { seg, cats, admin: isAdmin, saveCats, lead: LEAD, grupos: GRUPOS, capex });
     // fecha y hora del último cargue de datos (la más reciente entre las áreas visibles)
     const ups = areas.map(a => a.updatedAt?.toDate?.()).filter(Boolean);
     if (ups.length) {
@@ -3254,7 +3695,7 @@ __m['admin'] = async (session) => {
 const { requireSession, renderUserbar } = __m['auth-ui'];
 const { emailKey, createAccount, setAccountPassword } = __m['firebase'];
 const { prepareFile, readSegmentation, readCategories, downloadCategories, COLS, REQUIRED, makeGrouper, groupsFromAreas, ACU_NOCC } = __m['prep'];
-const { listAreas, areaLabel, publishAreas, publishProjects, listProjects, publishGroups, rebuildGroups, publishAcuerdos, deleteArea, listUsers, saveUser, deleteUser, getSegmentation, saveSegmentation, effectiveAreas, resyncUsers, procKey, getCategories, saveCategories, rowsIn, areaYears, fileMonths } = __m['store'];
+const { listAreas, areaLabel, publishAreas, publishProjects, listProjects, publishGroups, rebuildGroups, publishAcuerdos, publishCapex, deleteArea, listUsers, saveUser, deleteUser, getSegmentation, saveSegmentation, effectiveAreas, resyncUsers, procKey, getCategories, saveCategories, rowsIn, areaYears, fileMonths } = __m['store'];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3400,7 +3841,11 @@ async function handleFile(file) {
   try {
     const t0 = Date.now();
     const res = await prepareFile(file, pct => { $('fileInfo').textContent = `Leyendo ${file.name} (${(file.size / 1048576).toFixed(0)} MB)… ${pct} %`; });
-    const sheet = res.sheet, acu = res.acuerdos;
+    const sheet = res.sheet, acu = res.acuerdos, cx = res.capex;
+    if (cx && cx.missing.length) {
+      $('fileInfo').innerHTML = `<span class="err">Al archivo de CAPEX “${esc(cx.sheet)}” le faltan columnas: ${cx.missing.map(c => `<code>${esc(c)}</code>`).join(', ')}.</span>`;
+      return;
+    }
     if (acu && acu.missing.length) {
       $('fileInfo').innerHTML = `<span class="err">Al archivo de acuerdos “${esc(acu.sheet)}” le faltan columnas: ${acu.missing.map(c => `<code>${esc(c)}</code>`).join(', ')}.</span>`;
       return;
@@ -3416,7 +3861,7 @@ async function handleFile(file) {
     $('fileInfo').innerHTML = `<b>${esc(file.name)}</b> · ` + (sheet
       ? `${sheet === 'CSV' ? 'CSV' : `hoja “${esc(sheet)}”`} · ${nf0.format(res.rowsRead)} filas leídas en ${secs} s · ${res.areas.length} área(s) · ${nChunks} bloque(s) para subir` +
         (nSk ? ` · <span class="warn">${nf0.format(nSk)} filas omitidas (${[sk.sinArea && sk.sinArea + ' sin centro de costo', sk.sinFecha && sk.sinFecha + ' sin fecha válida', sk.sinValor && sk.sinValor + ' sin valor'].filter(Boolean).join(', ')})</span>` : '')
-      : 'solo acuerdos globales');
+      : cx ? 'CAPEX (activos fijos)' : 'solo acuerdos globales');
     const known = new Map(AREAS.map(a => [a.id, a]));
     // el archivo reemplaza los meses de su primera a su última fecha; por año: filas en el archivo vs. filas ya publicadas en esos meses
     const fMin = res.areas.reduce((m, a) => (a.minDate < m ? a.minDate : m), '9999'), fMax = res.areas.reduce((m, a) => (a.maxDate > m ? a.maxDate : m), '0000');
@@ -3436,9 +3881,13 @@ async function handleFile(file) {
     const acuHtml = acu ? `<div class="years-box"><b>Acuerdos globales · ${sheet === '' && /\.csv$/i.test(file.name) ? 'CSV' : `hoja “${esc(acu.sheet)}”`}</b>
         <span class="hint">${nf0.format(acu.rows)} entradas · ${nf0.format(acu.acuerdos)} acuerdos · ${nAcuCC ? `${nAcuCC} centro(s) de costo` : 'sin centro de costo'} · ${fCOP(acu.total)} · ${esc(acu.minDate)} a ${esc(acu.maxDate)}${acu.skipped ? ` · <span class="warn">${nf0.format(acu.skipped)} filas omitidas (sin fecha o total)</span>` : ''}.
         Reemplaza los acuerdos publicados de ${acu.years.join(', ')}; los de otros años quedan. Es aparte de los gastos: no cambia sus totales.</span></div>` : '';
+    const cxHtml = cx ? `<div class="years-box"><b>CAPEX · activos fijos</b>
+        <span class="hint">${nf0.format(cx.rows)} activos · ${cx.byCC.length} centro(s) de costo · ${cx.clases ? `${cx.clases} clasificaciones` : '<span class="warn">sin columna CUA_Clasificación</span>'} · inversión ${fCOP(cx.total)} · ${esc(cx.minDate)} a ${esc(cx.maxDate)}.
+        Saldo inicial (${esc(cx.minDate)}): ${nf0.format(cx.nSi)} activos por ${fCOP(cx.siTotal)}; en el tablero se muestra aparte, no como inversión de ese mes.${cx.sinCC ? ` · <span class="warn">${nf0.format(cx.sinCC)} activo(s) sin centro de costo omitidos</span>` : ''}${cx.sinFecha ? ` · <span class="warn">${nf0.format(cx.sinFecha)} sin fecha omitidos</span>` : ''}
+        Reemplaza todo el CAPEX publicado. Es aparte de los gastos (OPEX): no cambia sus totales.</span></div>` : '';
     if (!res.areas.length) {
-      $('preview').innerHTML = acuHtml;
-      $('publish').disabled = !acu || !acu.rows;
+      $('preview').innerHTML = acuHtml + cxHtml;
+      $('publish').disabled = !(acu && acu.rows) && !(cx && cx.rows);
       return;
     }
     $('preview').innerHTML = `${acuHtml}${res.projects ? `<p class="hint" style="margin:0 0 8px">Módulo de proyectos: ${nf0.format(res.projects.rows)} movimientos con proyecto (${nf0.format(res.projects.projects)} proyectos) de todas las áreas.</p>` : ''}
@@ -3472,6 +3921,7 @@ $('publish').addEventListener('click', async () => {
       if (wantedG.size) await publishGroups(groupsFromAreas(PREPARED.areas, makeGrouper(SEG, CATS), wantedG), { by: me, years, ranges: PREPARED.ranges, onLog: log });
     }
     if (PREPARED.acuerdos && PREPARED.acuerdos.rows) await publishAcuerdos(PREPARED.acuerdos, { by: me, onLog: log });
+    if (PREPARED.capex && PREPARED.capex.rows) await publishCapex(PREPARED.capex, { by: me, onLog: log });
     log('Datos publicados. Los usuarios verán la información nueva al recargar el tablero.', 'ok');
     PREPARED = null;
     await refreshAreas();
