@@ -210,6 +210,14 @@ footer{margin-top:24px;color:var(--muted);font-size:.78rem;max-width:90ch}
 .cx-bar i b{position:absolute;inset:0 auto 0 0;background:var(--accent)}
 .cx-bar span{font-family:var(--mono);font-size:.74rem;color:var(--ink-2);min-width:42px;text-align:right}
 .cx-empty{padding:24px;text-align:center}
+.cx-det{overflow-x:hidden}
+.cx-det table{table-layout:fixed;font-size:.76rem}
+.cx-det th,.cx-det td{padding:6px 6px;overflow-wrap:anywhere}
+.cx-det th{white-space:normal;vertical-align:bottom}
+.cx-det th[aria-sort=ascending],.cx-det th[aria-sort=descending]{color:var(--ink)}
+.cx-det td.num{white-space:nowrap;overflow-wrap:normal}
+.cx-det .cx-bar{min-width:0}
+.cx-det .cx-bar span{min-width:30px}
 @media (max-width:600px){.levels .tg{margin-left:0}}
 /* detalle de movimientos: columnas fijas para que la tabla quepa sin desplazamiento horizontal */
 #tbl{table-layout:fixed;min-width:860px;font-size:.78rem}
@@ -3114,6 +3122,8 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     // clasificación del activo (CUA_Clasificación), sin el " NIIF" del final
     r.clK = r.cl || '-'; r.clL = r.cl ? String(r.cl).replace(/\s+NIIF\s*$/i, '') : 'Sin clasificación';
     r._q = norm([r.id, r.desc, r.ccL, r.prL, r.clL, r.d].join(' '));
+    // % depreciado; sin costo (o costo 0) = activo ya depreciado al 100 %
+    r.dpct = r.costo ? Math.min(1, Math.max(0, (r.dacum || 0) / r.costo)) : 1;
   });
   const multi = new Set(rows.map(r => r.cc)).size > 1;
   const minYM = rows.reduce((m, r) => (r.ym < m ? r.ym : m), '9999-12'), maxYM = rows.reduce((m, r) => (r.ym > m ? r.ym : m), '0000-01');
@@ -3142,12 +3152,12 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     <section class="kpis" id="cxK" aria-label="Indicadores de CAPEX"></section>
     <div class="grid">
       <section class="panel span-12">
-        <div class="ph"><div><h2 id="cxChT">Inversión en activos fijos</h2><div class="sub" id="cxChS"></div></div>
-          <div class="seg" id="cxGran"><button type="button" data-v="M" aria-pressed="false">Mes</button><button type="button" data-v="Q" aria-pressed="true">Trimestre</button><button type="button" data-v="Y" aria-pressed="false">Año</button></div></div>
+        <div class="ph"><div><h2 id="cxChT">Valor depreciado de activos fijos</h2><div class="sub" id="cxChS"></div></div>
+          <div class="seg" id="cxGran"><button type="button" data-v="M" aria-pressed="true">Mes</button><button type="button" data-v="Q" aria-pressed="false">Trimestre</button><button type="button" data-v="Y" aria-pressed="false">Año</button></div></div>
         <div class="legend" id="cxLeg" aria-label="Vida útil (clic para filtrar)"></div>
         <div class="chart" id="cxCh" style="height:340px"></div>
       </section>
-      ${HAS_CL ? `<section class="panel span-7"><div class="ph"><div><h2>Por clasificación</h2><div class="sub">Clic en una fila para filtrar.</div></div></div><div class="tbl-wrap" style="max-height:340px" id="cxClT"></div></section>` : ''}
+      ${HAS_CL ? `<section class="panel span-7"><div class="ph"><div><h2>Por clasificación</h2><div class="sub">Costo de los activos: depreciación acumulada + valor en libros. Clic en una barra para filtrar.</div></div></div><div class="chart" id="cxClC" style="height:300px"></div></section>` : ''}
       <section class="panel ${HAS_CL ? 'span-5' : 'span-12'}">
         <div class="ph"><div><h2>Valor en libros por año de fin de vida útil</h2><div class="sub">Lo que falta por depreciar de los activos filtrados, según el año en que terminan su vida útil. Esa depreciación se verá en OPEX (grupo DEPRECIACIONES).</div></div></div>
         <div class="chart" id="cxLife" style="height:300px"></div>
@@ -3156,17 +3166,21 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
       ${multi && hasPr ? `<section class="panel span-12" id="cxPrP"><div class="ph"><div><h2>Por proyecto</h2><div class="sub">Clic en una fila para filtrar.</div></div></div><div class="tbl-wrap" style="max-height:340px" id="cxPrT"></div></section>` : ''}
       <section class="panel span-12">
         <div class="ph"><div><h2 id="cxDetT">Activos</h2><div class="sub">Costo, depreciación acumulada y valor en libros: estado actual de cada activo${updatedAt ? ` (archivo cargado el ${updatedAt.toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })})` : ''}.</div></div></div>
-        <div class="tbl-wrap" style="max-height:620px"><table><thead id="cxHead"></thead><tbody id="cxBody"></tbody><tfoot id="cxFoot"></tfoot></table></div>
+        <div class="tbl-wrap cx-det" style="max-height:620px"><table><colgroup id="cxColg"></colgroup><thead id="cxHead"></thead><tbody id="cxBody"></tbody><tfoot id="cxFoot"></tfoot></table></div>
       </section>
     </div>
-    <footer>Fuente: activos fijos NIIF (TFIN_MovimientosActivosFijos + TFIN_CuadroActivosFijos) cargados por el administrador. Inversión: Capitalización_Importe en su fecha de contabilización. ${siD ? `Los activos con fecha ${fD(siD)} son el saldo inicial (cargue de los activos al sistema) y no se cuentan como inversión de ese mes. ` : ''}CAPEX es aparte de los gastos (OPEX): no se suma a sus totales.</footer>`;
+    <footer>Fuente: activos fijos NIIF (TFIN_MovimientosActivosFijos + TFIN_CuadroActivosFijos) cargados por el administrador. Valor depreciado: Capitalización_Importe en su fecha de contabilización. ${siD ? `Los activos con fecha ${fD(siD)} son el saldo inicial (cargue de los activos al sistema) y no se cuentan como inversión de ese mes. ` : ''}CAPEX es aparte de los gastos (OPEX): no se suma a sus totales.</footer>`;
 
   const $ = id => document.getElementById(id);
   $('cxFrom').value = minYM; $('cxTo').value = maxYM;
-  let gran = MONTHS.length > 36 ? 'Q' : 'M';
+  let gran = 'M';
   const chart = echarts.init($('cxCh'), null, { renderer: 'canvas' }), life = echarts.init($('cxLife'), null, { renderer: 'canvas' });
   new ResizeObserver(() => chart.resize()).observe($('cxCh'));
   new ResizeObserver(() => life.resize()).observe($('cxLife'));
+  const clC = $('cxClC') ? echarts.init($('cxClC'), null, { renderer: 'canvas' }) : null;
+  if (clC) new ResizeObserver(() => clC.resize()).observe($('cxClC'));
+  // orden de la tabla de activos (clic en el encabezado)
+  let sortK = 'd', sortDir = -1;
   const setPeriod = (a, b) => { $('cxFrom').value = a < minYM ? minYM : a > maxYM ? maxYM : a; $('cxTo').value = b > maxYM ? maxYM : b < minYM ? minYM : b; };
   // filtros de lista: clave de la fila y texto de cada opción
   const FIL = [['cxMac', 'mac', r => r.mac], ['cxPro', 'pro', r => r.pro], ['cxCC', 'cc', r => r.ccL], ['cxCl', 'clK', r => r.clL], ['cxPr', 'pr', r => r.prL], ['cxVu', 'vuK', r => r.vuL]].filter(([id]) => $(id));
@@ -3208,7 +3222,7 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     // ---- indicadores ----
     const tInv = sum(inv, 'cap'), tCo = sum(set, 'costo'), tDa = sum(set, 'dacum'), tDp = sum(set, 'dpend');
     $('cxK').innerHTML = `
-      <div class="kpi"><span class="eyebrow">Inversión del periodo</span><span class="v">${fM(tInv)}</span><span class="s">${fCOP(tInv)} · ${fRange([from, to])}${siSet.length ? ' · sin saldo inicial' : ''}</span></div>
+      <div class="kpi"><span class="eyebrow">Valor depreciado del periodo</span><span class="v">${fM(tInv)}</span><span class="s">${fCOP(tInv)} · ${fRange([from, to])}${siSet.length ? ' · sin saldo inicial' : ''}</span></div>
       <div class="kpi"><span class="eyebrow">Activos nuevos</span><span class="v">${nf0.format(inv.length)}</span><span class="s">${siSet.length ? `+ ${nf0.format(siSet.length)} del saldo inicial (${fM(sum(siSet, 'cap'))} MM)` : `capitalizados en ${fRange([from, to])}`}</span></div>
       <div class="kpi"><span class="eyebrow">Costo de los activos</span><span class="v">${fM(tCo)}</span><span class="s">${nf0.format(set.length)} activo(s) · costo hoy</span></div>
       <div class="kpi"><span class="eyebrow">Depreciación acumulada</span><span class="v">${fM(tDa)}</span><span class="s">${tCo ? nf1.format(tDa / tCo * 100) + ' % del costo' : '—'}</span></div>
@@ -3230,7 +3244,7 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     if (series.length) series[series.length - 1].itemStyle.borderRadius = [3, 3, 0, 0];
     $('cxLeg').innerHTML = vus.map(k => { const t = sum(inv.filter(r => r[SK] === k), 'cap');
       return `<button type="button" class="chip" data-vu="${esc(k)}" aria-pressed="true" title="Clic para ${v[SK] ? 'quitar el filtro' : 'ver solo esta ' + (HAS_CL ? 'clasificación' : 'vida útil')}"><i style="background:${colorOf(k)}"></i>${HAS_CL ? '' : 'Vida útil '}${esc(sLab(k))}<span class="pct">${tInv ? nf1.format(t / tInv * 100) + ' %' : ''}</span></button>`; }).join('');
-    $('cxChT').textContent = `Inversión en activos fijos por ${gran === 'M' ? 'mes' : gran === 'Q' ? 'trimestre' : 'año'}`;
+    $('cxChT').textContent = `Valor depreciado de activos fijos por ${gran === 'M' ? 'mes' : gran === 'Q' ? 'trimestre' : 'año'}`;
     $('cxChS').textContent = `${fRange([from, to])} · por ${HAS_CL ? 'clasificación' : 'vida útil'} del activo.${siSet.length ? ` No incluye el saldo inicial del ${fD(siD)} (${nf0.format(siSet.length)} activos, ${fCOP(sum(siSet, 'cap'))}).` : ''} Clic en una barra para ver ese periodo; en la leyenda, para filtrar una ${HAS_CL ? 'clasificación' : 'vida útil'}.`;
     chart.setOption({
       animationDuration: 300,
@@ -3285,8 +3299,8 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
       set.forEach(r => { const k = r[key]; if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push(r); });
       const list = [...m].map(([k, rs]) => ({ k, lab: lab(rs[0]), rs, inv: sum(rs.filter(r => !r.si), 'cap'), co: sum(rs, 'costo'), da: sum(rs, 'dacum'), dp: sum(rs, 'dpend') })).sort((a, b) => b.co - a.co || b.inv - a.inv);
       if (!list.length) return `<p class="hint cx-empty">Sin activos ${title} con estos filtros.</p>`;
-      return `<table class="cx-g"><thead><tr><th>${head}</th><th class="r">Activos</th><th class="r">Inversión</th><th class="r">Costo</th><th class="r">Valor en libros</th><th>Depreciado</th></tr></thead><tbody>
-        ${list.map(x => `<tr ${attr}="${esc(x.k)}"><td>${key === 'clK' ? `<i class="sw" style="background:${colorOf(x.k)}"></i>` : ''}${esc(x.lab)}</td><td class="r num">${nf0.format(x.rs.length)}</td><td class="r num">${x.inv ? fCOP(x.inv) : '—'}</td><td class="r num">${fCOP(x.co)}</td><td class="r num">${fCOP(x.dp)}</td><td>${barPct(pct(x.da, x.co))}</td></tr>`).join('')}
+      return `<table class="cx-g"><thead><tr><th>${head}</th><th class="r">Activos</th><th class="r">Valor depreciado</th><th class="r">Costo</th><th class="r">Valor en libros</th><th>Depreciado</th></tr></thead><tbody>
+        ${list.map(x => `<tr ${attr}="${esc(x.k)}"><td>${key === 'clK' ? `<i class="sw" style="background:${colorOf(x.k)}"></i>` : ''}${esc(x.lab)}</td><td class="r num">${nf0.format(x.rs.length)}</td><td class="r num">${x.inv ? fCOP(x.inv) : '—'}</td><td class="r num">${fCOP(x.co)}</td><td class="r num">${fCOP(x.dp)}</td><td>${barPct(x.co ? Math.min(1, x.da / x.co) : 1)}</td></tr>`).join('')}
         </tbody></table>`;
     };
     if ($('cxGr')) {
@@ -3295,20 +3309,56 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
       $('cxGr').innerHTML = byCC ? grpTable('cc', r => r.ccL, 'data-cc', 'por centro de costo', 'Centro de costo') : grpTable('pr', r => r.prL, 'data-pr', 'con proyecto', 'Proyecto');
     }
     if ($('cxPrT')) $('cxPrT').innerHTML = grpTable('pr', r => r.prL, 'data-pr', 'con proyecto', 'Proyecto');
-    if ($('cxClT')) $('cxClT').innerHTML = grpTable('clK', r => r.clL, 'data-cl', 'con clasificación', 'Clasificación');
+    if (clC) {
+      const m = new Map();
+      set.forEach(r => { if (!m.has(r.clK)) m.set(r.clK, []); m.get(r.clK).push(r); });
+      const cl = [...m].map(([k, rs]) => ({ k, rs, inv: sum(rs.filter(r => !r.si), 'cap'), co: sum(rs, 'costo'), da: sum(rs, 'dacum'), dp: sum(rs, 'dpend') }))
+        .sort((a, b) => b.co - a.co || b.inv - a.inv).reverse();
+      const on = k => !v.clK || v.clK === k;
+      $('cxClC').style.height = Math.max(220, cl.length * 34 + 70) + 'px'; clC.resize();
+      clC.setOption({
+        animationDuration: 300,
+        grid: { left: 8, right: 24, top: 30, bottom: 8, containLabel: true },
+        legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: T.muted, fontSize: 11 }, data: ['Depreciación acumulada', 'Valor en libros'] },
+        tooltip: { ...tipBox(T), trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: ps => { const x = cl[ps[0].dataIndex];
+          return `<div style="font-weight:600;margin-bottom:4px">${esc(sLab(x.k))}</div>`
+            + tipRow('Activos', nf0.format(x.rs.length)) + tipRow('Valor depreciado', x.inv ? fCOP(x.inv) : '—') + tipRow('Costo', fCOP(x.co))
+            + tipRow('Depreciación acumulada', fCOP(x.da)) + tipRow('Valor en libros', fCOP(x.dp))
+            + tipRow('Depreciado', x.co ? nf0.format(Math.round(x.da / x.co * 100)) + ' %' : '100 %', `border-top:1px solid ${T.line};margin-top:4px;padding-top:4px;font-weight:600`); } },
+        xAxis: { type: 'value', axisLabel: { color: T.muted, fontSize: 11, formatter: x => '$' + nf0.format(x / 1e6) }, splitLine: { lineStyle: { color: T.line, opacity: .7 } } },
+        yAxis: { type: 'category', triggerEvent: true, data: cl.map(x => short(sLab(x.k), 30)), axisLine: { lineStyle: { color: T.line } }, axisTick: { show: false }, axisLabel: { color: T.ink2, fontSize: 11 } },
+        series: [
+          { name: 'Depreciación acumulada', type: 'bar', stack: 'c', barMaxWidth: 20, data: cl.map(x => ({ value: Math.round(x.da), itemStyle: { color: colorOf(x.k), opacity: on(x.k) ? .45 : .15 } })) },
+          { name: 'Valor en libros', type: 'bar', stack: 'c', barMaxWidth: 20, data: cl.map(x => ({ value: Math.round(x.dp), itemStyle: { color: colorOf(x.k), opacity: on(x.k) ? 1 : .3, borderRadius: [0, 3, 3, 0] } })),
+            label: { show: true, position: 'right', color: T.muted, fontSize: 10, formatter: q => { const x = cl[q.dataIndex]; return x.co ? nf0.format(Math.round(x.da / x.co * 100)) + ' %' : '100 %'; } } },
+        ],
+      }, true);
+      clC.off('click');
+      clC.on('click', q => { const x = cl[q.dataIndex != null ? q.dataIndex : cl.map(c => short(sLab(c.k), 30)).indexOf(q.value)]; if (!x) return;
+        $('cxCl').value = $('cxCl').value === x.k ? '' : x.k; draw(); });
+    }
 
     // ---- detalle de activos ----
     $('cxDetT').textContent = `Activos (${nf0.format(set.length)})`;
     const showCC = multi && !v.cc;
-    $('cxHead').innerHTML = `<tr><th>Activo</th><th>Fecha</th>${showCC ? '<th>Centro de costo</th>' : ''}${HAS_CL ? '<th>Clasificación</th>' : ''}<th>Proyecto</th><th>Vida útil</th><th class="r">Inversión</th><th class="r">Costo</th><th class="r">Dep. acumulada</th><th class="r">Valor en libros</th><th>Depreciado</th></tr>`;
-    $('cxBody').innerHTML = set.map(r => `<tr>
+    // anchos fijos (%): todo cabe en una sola vista, sin desplazamiento horizontal
+    const cols = [['Activo', 'id', showCC ? 17 : 27, ''], ['Fecha', 'd', 8, ''], ...(showCC ? [['Centro de costo', 'ccL', 11, '']] : []),
+      [HAS_CL ? 'Clasificación / proyecto' : 'Proyecto', HAS_CL ? 'clL' : 'prL', 12, ''], ['Vida útil', 'vu', 7, ''],
+      ['Valor depreciado', 'cap', 9, 'r'], ['Costo', 'costo', 9, 'r'], ['Dep. acumulada', 'dacum', 9, 'r'], ['Valor en libros', 'dpend', 9, 'r'], ['Depreciado', 'dpct', 9, '']];
+    const dv = r => (r.si && sortK === 'cap' ? -1 : r[sortK]);
+    const rowsS = set.slice().sort((a, b) => { const x = dv(a), y = dv(b);
+      const c = typeof x === 'string' || typeof y === 'string' ? String(x ?? '').localeCompare(String(y ?? ''), 'es', { numeric: true }) : (x ?? -Infinity) - (y ?? -Infinity);
+      return c * sortDir || (a.d < b.d ? 1 : a.d > b.d ? -1 : 0); });
+    $('cxColg').innerHTML = cols.map(c => `<col style="width:${c[2]}%">`).join('');
+    $('cxHead').innerHTML = `<tr>${cols.map(([t, k, , cl]) => `<th class="${cl}" data-sk="${k}" title="Ordenar por ${t.toLowerCase()}" aria-sort="${sortK === k ? (sortDir > 0 ? 'ascending' : 'descending') : 'none'}">${t}${sortK === k ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>`;
+    $('cxBody').innerHTML = rowsS.map(r => `<tr>
       <td><b>${esc(r.id)}</b><span class="hint">${esc(r.desc)}</span></td>
       <td class="num">${esc(r.d)}${r.si ? '<span class="hint">Saldo inicial</span>' : ''}</td>${showCC ? `<td>${esc(r.ccL)}</td>` : ''}
-      ${HAS_CL ? `<td>${esc(r.clL)}</td>` : ''}<td>${esc(r.prL)}</td><td class="num">${esc(r.vuL)}${r.vur != null ? `<span class="hint">${restTxt(r.vur)}</span>` : ''}</td>
+      <td>${HAS_CL ? `${esc(r.clL)}${r.prL ? `<span class="hint">${esc(r.prL)}</span>` : ''}` : esc(r.prL)}</td><td class="num">${esc(r.vuL)}${r.vur != null ? `<span class="hint">${restTxt(r.vur)}</span>` : ''}</td>
       <td class="r num">${r.si ? '<span class="hint">—</span>' : fCOP(r.cap)}</td><td class="r num">${r.costo == null ? '' : fCOP(r.costo)}</td>
-      <td class="r num">${r.dacum == null ? '' : fCOP(r.dacum)}</td><td class="r num">${r.dpend == null ? '' : fCOP(r.dpend)}</td><td>${barPct(pct(r.dacum, r.costo))}</td></tr>`).join('')
-      || `<tr><td colspan="11" class="hint">No hay activos con estos filtros.</td></tr>`;
-    $('cxFoot').innerHTML = set.length ? `<tr><td colspan="${(showCC ? 5 : 4) + (HAS_CL ? 1 : 0)}">Total</td><td class="r num">${fCOP(tInv)}</td><td class="r num">${fCOP(tCo)}</td><td class="r num">${fCOP(tDa)}</td><td class="r num">${fCOP(tDp)}</td><td>${barPct(pct(tDa, tCo))}</td></tr>` : '';
+      <td class="r num">${r.dacum == null ? '' : fCOP(r.dacum)}</td><td class="r num">${r.dpend == null ? '' : fCOP(r.dpend)}</td><td>${barPct(r.dpct)}</td></tr>`).join('')
+      || `<tr><td colspan="${cols.length}" class="hint">No hay activos con estos filtros.</td></tr>`;
+    $('cxFoot').innerHTML = set.length ? `<tr><td colspan="${cols.length - 5}">Total</td><td class="r num">${fCOP(tInv)}</td><td class="r num">${fCOP(tCo)}</td><td class="r num">${fCOP(tDa)}</td><td class="r num">${fCOP(tDp)}</td><td>${barPct(tCo ? Math.min(1, tDa / tCo) : 1)}</td></tr>` : '';
   };
 
   let qT;
@@ -3325,6 +3375,13 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     FIL.forEach(([id]) => { $(id).value = ''; });
     setPeriod(minYM, maxYM);
     $('cxQ').value = '';
+    draw();
+  });
+  $('cxHead').addEventListener('click', e => {
+    const th = e.target.closest('th[data-sk]');
+    if (!th) return;
+    const k = th.dataset.sk;
+    if (sortK === k) sortDir = -sortDir; else { sortK = k; sortDir = ['id', 'ccL', 'clL', 'prL'].includes(k) ? 1 : -1; }
     draw();
   });
   $('cxGran').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { gran = b.dataset.v; draw(); } });
@@ -3882,8 +3939,8 @@ async function handleFile(file) {
         <span class="hint">${nf0.format(acu.rows)} entradas · ${nf0.format(acu.acuerdos)} acuerdos · ${nAcuCC ? `${nAcuCC} centro(s) de costo` : 'sin centro de costo'} · ${fCOP(acu.total)} · ${esc(acu.minDate)} a ${esc(acu.maxDate)}${acu.skipped ? ` · <span class="warn">${nf0.format(acu.skipped)} filas omitidas (sin fecha o total)</span>` : ''}.
         Reemplaza los acuerdos publicados de ${acu.years.join(', ')}; los de otros años quedan. Es aparte de los gastos: no cambia sus totales.</span></div>` : '';
     const cxHtml = cx ? `<div class="years-box"><b>CAPEX · activos fijos</b>
-        <span class="hint">${nf0.format(cx.rows)} activos · ${cx.byCC.length} centro(s) de costo · ${cx.clases ? `${cx.clases} clasificaciones` : '<span class="warn">sin columna CUA_Clasificación</span>'} · inversión ${fCOP(cx.total)} · ${esc(cx.minDate)} a ${esc(cx.maxDate)}.
-        Saldo inicial (${esc(cx.minDate)}): ${nf0.format(cx.nSi)} activos por ${fCOP(cx.siTotal)}; en el tablero se muestra aparte, no como inversión de ese mes.${cx.sinCC ? ` · <span class="warn">${nf0.format(cx.sinCC)} activo(s) sin centro de costo omitidos</span>` : ''}${cx.sinFecha ? ` · <span class="warn">${nf0.format(cx.sinFecha)} sin fecha omitidos</span>` : ''}
+        <span class="hint">${nf0.format(cx.rows)} activos · ${cx.byCC.length} centro(s) de costo · ${cx.clases ? `${cx.clases} clasificaciones` : '<span class="warn">sin columna CUA_Clasificación</span>'} · valor depreciado ${fCOP(cx.total)} · ${esc(cx.minDate)} a ${esc(cx.maxDate)}.
+        Saldo inicial (${esc(cx.minDate)}): ${nf0.format(cx.nSi)} activos por ${fCOP(cx.siTotal)}; en el tablero se muestra aparte, no como valor depreciado de ese mes.${cx.sinCC ? ` · <span class="warn">${nf0.format(cx.sinCC)} activo(s) sin centro de costo omitidos</span>` : ''}${cx.sinFecha ? ` · <span class="warn">${nf0.format(cx.sinFecha)} sin fecha omitidos</span>` : ''}
         Reemplaza todo el CAPEX publicado. Es aparte de los gastos (OPEX): no cambia sus totales.</span></div>` : '';
     if (!res.areas.length) {
       $('preview').innerHTML = acuHtml + cxHtml;
