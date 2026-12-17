@@ -210,6 +210,7 @@ footer{margin-top:24px;color:var(--muted);font-size:.78rem;max-width:90ch}
 .cx-bar i b{position:absolute;inset:0 auto 0 0;background:var(--accent)}
 .cx-bar span{font-family:var(--mono);font-size:.74rem;color:var(--ink-2);min-width:42px;text-align:right}
 .cx-empty{padding:24px;text-align:center}
+.cx-f .ms{position:relative}
 .cx-det{overflow-x:hidden}
 .cx-det table{table-layout:fixed;font-size:.76rem}
 .cx-det th,.cx-det td{padding:6px 6px;overflow-wrap:anywhere}
@@ -3139,7 +3140,8 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
   const CLS = [...clTot.keys()].sort((a, b) => (a === '-' ? 1 : b === '-' ? -1 : clTot.get(b) - clTot.get(a)));
   const SK = HAS_CL ? 'clK' : 'vuK', SFID = HAS_CL ? 'cxCl' : 'cxVu', ORDER = HAS_CL ? CLS : VUS;
   const sLab = k => (HAS_CL ? (k !== '-' ? String(k).replace(/\s+NIIF\s*$/i, '') : 'Sin clasificación') : vuLabel(k === '-' ? null : +k));
-  const sel = (id, t) => `<div class="f"><label for="${id}">${t}</label><select id="${id}"></select></div>`;
+  // filtros de lista con selección múltiple (como los de OPEX): botón + lista con casillas
+  const sel = (id, t) => `<div class="f ms" data-ms="${id}" data-t="${t}"><span class="lbl">${t}</span><button type="button" class="ms-btn" id="${id}" aria-haspopup="true" aria-expanded="false">Todos</button></div>`;
   const mOpts = MONTHS.map(m => `<option value="${m}">${fYM(m)}</option>`).join('');
   fHost.innerHTML = `
     <div class="f"><span class="lbl">Periodo rápido</span><div class="seg" id="cxQuick">${[['all', 'Todo'], ['12m', 'Últimos 12 meses'], ...years.map(y => [y, y])].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="false">${t}</button>`).join('')}</div></div>
@@ -3186,15 +3188,61 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
   const setPeriod = (a, b) => { $('cxFrom').value = a < minYM ? minYM : a > maxYM ? maxYM : a; $('cxTo').value = b > maxYM ? maxYM : b < minYM ? minYM : b; };
   // filtros de lista: clave de la fila y texto de cada opción
   const FIL = [['cxMac', 'mac', r => r.mac], ['cxPro', 'pro', r => r.pro], ['cxCC', 'cc', r => r.ccL], ['cxCl', 'clK', r => r.clL], ['cxPr', 'pr', r => r.prL], ['cxVu', 'vuK', r => r.vuL]].filter(([id]) => $(id));
+  const SEL = Object.fromEntries(FIL.map(([id]) => [id, new Set()])), OPTS = {};
+  let OPEN = null, OPEN_Q = '';
+  // un clic en una gráfica o tabla: deja solo ese valor (o lo quita si ya era el único)
+  const pick1 = (id, k) => { const s = SEL[id]; if (!s) return; k = String(k); if (s.size === 1 && s.has(k)) s.clear(); else { s.clear(); s.add(k); } };
   const fillSel = (id, key, lab, rs) => {
     const cnt = new Map(), txt = new Map();
-    rs.forEach(r => { const k = r[key]; if (k === '') return; cnt.set(k, (cnt.get(k) || 0) + 1); txt.set(k, lab(r)); });
+    rs.forEach(r => { const k = String(r[key] ?? ''); if (k === '') return; cnt.set(k, (cnt.get(k) || 0) + 1); txt.set(k, lab(r)); });
     const keys = [...cnt.keys()].sort((a, b) => (key === 'vuK' ? VUS.indexOf(a) - VUS.indexOf(b) : key === 'clK' ? CLS.indexOf(a) - CLS.indexOf(b) : String(txt.get(a)).localeCompare(String(txt.get(b)), 'es', { numeric: true })));
-    const el = $(id), prev = el.value;
-    el.innerHTML = `<option value="">Todos (${keys.length})</option>` + keys.map(k => `<option value="${esc(k)}">${esc(txt.get(k))} · ${nf0.format(cnt.get(k))}</option>`).join('');
-    el.value = cnt.has(prev) ? prev : '';
-    el.classList.toggle('on', !!el.value);
+    const s = SEL[id];
+    [...s].forEach(k => { if (!cnt.has(k)) s.delete(k); });
+    OPTS[id] = keys.map(k => ({ k, t: txt.get(k), n: cnt.get(k) }));
+    const el = $(id);
+    el.textContent = !s.size ? `Todos (${keys.length})` : s.size === 1 ? txt.get([...s][0]) : `${s.size} de ${keys.length} seleccionados`;
+    el.title = s.size ? [...s].map(k => txt.get(k)).join(' · ') : 'Todos';
+    el.classList.toggle('on', s.size > 0);
+    el.setAttribute('aria-expanded', OPEN === id);
   };
+  const msFilter = () => { const q = norm(OPEN_Q); document.querySelectorAll('#capexF .ms-list label').forEach(lb => { lb.hidden = !!q && !q.split(/\s+/).every(t => lb.dataset.txt.includes(t)); }); };
+  const closePop = () => { const pop = fHost.querySelector('.ms-pop'); if (pop) pop.remove(); if (OPEN && $(OPEN)) $(OPEN).setAttribute('aria-expanded', 'false'); OPEN = null; };
+  const renderPop = () => {
+    const old = fHost.querySelector('.ms-pop'), scroll = old ? old.querySelector('.ms-list').scrollTop : 0, hadFocus = old && old.contains(document.activeElement) && document.activeElement.classList.contains('ms-q');
+    if (old) old.remove();
+    if (!OPEN) return;
+    const wrap = $(OPEN).closest('.ms'), nm = wrap.dataset.t, s = SEL[OPEN], opts = OPTS[OPEN] || [];
+    wrap.insertAdjacentHTML('beforeend', `<div class="ms-pop" role="dialog" aria-label="Filtrar ${esc(nm)}">
+      <input type="search" class="ms-q" placeholder="Buscar en ${esc(nm)}…" value="${esc(OPEN_Q)}" autocomplete="off">
+      <div class="ms-actions"><button type="button" class="linkbtn" data-act="all">Seleccionar visibles</button><span class="ms-count">${s.size} de ${opts.length}</span><button type="button" class="linkbtn" data-act="none">Quitar selección</button></div>
+      <div class="ms-list">${opts.map(o => `<label data-txt="${esc(norm(o.t))}"><input type="checkbox" value="${esc(o.k)}"${s.has(o.k) ? ' checked' : ''}><span>${esc(o.t)} <span class="hint" style="display:inline">· ${nf0.format(o.n)}</span></span></label>`).join('')}</div></div>`);
+    const pop = wrap.querySelector('.ms-pop');
+    pop.querySelector('.ms-list').scrollTop = scroll;
+    msFilter();
+    const r = pop.getBoundingClientRect(), max = document.documentElement.clientWidth - 8;
+    if (r.right > max) pop.style.left = Math.max(max - r.right, 8 - r.left) + 'px';
+    if (hadFocus) { const q = pop.querySelector('.ms-q'); q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); }
+  };
+  fHost.addEventListener('click', e => {
+    const b = e.target.closest('.ms-btn');
+    if (b) { const id = b.id; closePop(); if (OPEN !== id) { OPEN = id; OPEN_Q = ''; $(id).setAttribute('aria-expanded', 'true'); renderPop(); fHost.querySelector('.ms-q').focus(); } return; }
+    const a = e.target.closest('.ms-pop [data-act]');
+    if (a && OPEN) {
+      const s = SEL[OPEN];
+      if (a.dataset.act === 'none') s.clear();
+      else fHost.querySelectorAll('.ms-list label:not([hidden]) input').forEach(i => s.add(i.value));
+      draw(); renderPop();
+    }
+  });
+  fHost.addEventListener('input', e => { if (e.target.classList.contains('ms-q')) { OPEN_Q = e.target.value; msFilter(); } });
+  fHost.addEventListener('change', e => {
+    const cb = e.target.closest('.ms-list input[type=checkbox]');
+    if (!cb || !OPEN) return;
+    if (cb.checked) SEL[OPEN].add(cb.value); else SEL[OPEN].delete(cb.value);
+    draw(); renderPop();
+  });
+  document.addEventListener('click', e => { if (OPEN && !e.target.closest('#capexF .ms')) closePop(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && OPEN) { const id = OPEN; closePop(); $(id).focus(); } });
 
   const draw = () => {
     const T = tokens();
@@ -3204,16 +3252,16 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     const okP = r => r.ym >= from && r.ym <= to, okQ = r => terms.every(t => r._q.includes(t));
     // cada lista muestra lo que queda con los demás filtros (dos pasadas por si una elección deja de existir)
     for (let k = 0; k < 2; k++) {
-      const v = Object.fromEntries(FIL.map(([id, key]) => [key, $(id).value]));
-      const pass = (r, skip) => FIL.every(([, key]) => key === skip || v[key] === '' || String(r[key]) === v[key]);
+      const v = Object.fromEntries(FIL.map(([id, key]) => [key, SEL[id]]));
+      const pass = (r, skip) => FIL.every(([, key]) => key === skip || !v[key].size || v[key].has(String(r[key] ?? '')));
       FIL.forEach(([id, key, lab]) => fillSel(id, key, lab, rows.filter(r => okP(r) && okQ(r) && pass(r, key))));
     }
-    const v = Object.fromEntries(FIL.map(([id, key]) => [key, $(id).value]));
-    const passAll = r => FIL.every(([, key]) => v[key] === '' || String(r[key]) === v[key]) && okQ(r);
+    const v = Object.fromEntries(FIL.map(([id, key]) => [key, SEL[id]]));
+    const passAll = r => FIL.every(([, key]) => !v[key].size || v[key].has(String(r[key] ?? ''))) && okQ(r);
     const noPer = rows.filter(passAll);
     const set = noPer.filter(okP).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.id.localeCompare(b.id)));
     const inv = set.filter(r => !r.si), siSet = set.filter(r => r.si);
-    $('cxReset').disabled = !(FIL.some(([id]) => $(id).value) || !full || terms.length);
+    $('cxReset').disabled = !(FIL.some(([id]) => SEL[id].size) || !full || terms.length);
     const l12 = addM(maxYM, -11);
     $('cxQuick').querySelectorAll('button').forEach(b => {
       const k = b.dataset.v, on = k === 'all' ? full : k === '12m' ? from === (l12 < minYM ? minYM : l12) && to === maxYM
@@ -3245,7 +3293,7 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     }));
     if (series.length) series[series.length - 1].itemStyle.borderRadius = [3, 3, 0, 0];
     $('cxLeg').innerHTML = vus.map(k => { const t = sum(inv.filter(r => r[SK] === k), 'cap');
-      return `<button type="button" class="chip" data-vu="${esc(k)}" aria-pressed="true" title="Clic para ${v[SK] ? 'quitar el filtro' : 'ver solo esta ' + (HAS_CL ? 'clasificación' : 'vida útil')}"><i style="background:${colorOf(k)}"></i>${HAS_CL ? '' : 'Vida útil '}${esc(sLab(k))}<span class="pct">${tInv ? nf1.format(t / tInv * 100) + ' %' : ''}</span></button>`; }).join('');
+      return `<button type="button" class="chip" data-vu="${esc(k)}" aria-pressed="true" title="Clic para ${v[SK] && v[SK].size === 1 && v[SK].has(k) ? 'quitar el filtro' : 'ver solo esta ' + (HAS_CL ? 'clasificación' : 'vida útil')}"><i style="background:${colorOf(k)}"></i>${HAS_CL ? '' : 'Vida útil '}${esc(sLab(k))}<span class="pct">${tInv ? nf1.format(t / tInv * 100) + ' %' : ''}</span></button>`; }).join('');
     $('cxChT').textContent = `Valor depreciado de activos fijos por ${gran === 'M' ? 'mes' : gran === 'Q' ? 'trimestre' : 'año'}`;
     $('cxChS').textContent = `${fRange([from, to])} · por ${HAS_CL ? 'clasificación' : 'vida útil'} del activo.${siSet.length ? ` No incluye el saldo inicial del ${fD(siD)} (${nf0.format(siSet.length)} activos, ${fCOP(sum(siSet, 'cap'))}).` : ''} Clic en una barra para ver ese periodo; en la leyenda, para filtrar una ${HAS_CL ? 'clasificación' : 'vida útil'}.`;
     chart.setOption({
@@ -3270,7 +3318,7 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
       if (i == null || i < 0) return;
       const [a, b] = pRange(keys[i], gran);
       setPeriod(a, b);
-      if (p.componentType === 'series' && $(SFID)) $(SFID).value = series[p.seriesIndex].vuK;
+      if (p.componentType === 'series' && SEL[SFID]) { SEL[SFID].clear(); SEL[SFID].add(String(series[p.seriesIndex].vuK)); }
       if (gran === 'Y') gran = 'M';
       draw();
     });
@@ -3316,7 +3364,7 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
       set.forEach(r => { if (!m.has(r.clK)) m.set(r.clK, []); m.get(r.clK).push(r); });
       const cl = [...m].map(([k, rs]) => ({ k, rs, inv: sum(rs.filter(r => !r.si), 'cap'), co: sum(rs, 'costo'), da: sum(rs, 'dacum'), dp: sum(rs, 'dpend') }))
         .sort((a, b) => b.co - a.co || b.inv - a.inv).reverse();
-      const on = k => !v.clK || v.clK === k;
+      const on = k => !v.clK || !v.clK.size || v.clK.has(k);
       $('cxClC').style.height = Math.max(220, cl.length * 34 + 70) + 'px'; clC.resize();
       clC.setOption({
         animationDuration: 300,
@@ -3337,12 +3385,12 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
       }, true);
       clC.off('click');
       clC.on('click', q => { const x = cl[q.dataIndex != null ? q.dataIndex : cl.map(c => short(sLab(c.k), 30)).indexOf(q.value)]; if (!x) return;
-        $('cxCl').value = $('cxCl').value === x.k ? '' : x.k; draw(); });
+        pick1('cxCl', x.k); draw(); });
     }
 
     // ---- detalle de activos ----
     $('cxDetT').textContent = `Activos (${nf0.format(set.length)})`;
-    const showCC = multi && !v.cc;
+    const showCC = multi && !(v.cc && v.cc.size === 1);
     // anchos fijos (%): todo cabe en una sola vista, sin desplazamiento horizontal
     const cols = [['Activo', 'id', showCC ? 17 : 27, ''], ['Fecha', 'd', 8, ''], ...(showCC ? [['Centro de costo', 'ccL', 11, '']] : []),
       [HAS_CL ? 'Clasificación / proyecto' : 'Proyecto', HAS_CL ? 'clL' : 'prL', 12, ''], ['Vida útil', 'vu', 7, ''],
@@ -3374,7 +3422,7 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
     draw();
   });
   $('cxReset').addEventListener('click', () => {
-    FIL.forEach(([id]) => { $(id).value = ''; });
+    FIL.forEach(([id]) => SEL[id].clear());
     setPeriod(minYM, maxYM);
     $('cxQ').value = '';
     draw();
@@ -3390,15 +3438,15 @@ function renderCapex(fHost, host, rows, { ccName = id => id, seg = [], updatedAt
   $('cxLeg').addEventListener('click', e => {
     const b = e.target.closest('.chip[data-vu]');
     if (!b || !$(SFID)) return;
-    $(SFID).value = $(SFID).value === b.dataset.vu ? '' : b.dataset.vu;
+    pick1(SFID, b.dataset.vu);
     draw();
   });
   host.addEventListener('click', e => {
     const tr = e.target.closest('tr[data-cc], tr[data-pr], tr[data-cl]');
     if (!tr) return;
-    if (tr.dataset.cl != null) $('cxCl').value = $('cxCl').value === tr.dataset.cl ? '' : tr.dataset.cl;
-    else if (tr.dataset.cc != null && $('cxCC')) $('cxCC').value = $('cxCC').value === tr.dataset.cc ? '' : tr.dataset.cc;
-    else if (tr.dataset.pr != null) $('cxPr').value = $('cxPr').value === tr.dataset.pr ? '' : tr.dataset.pr;
+    if (tr.dataset.cl != null) pick1('cxCl', tr.dataset.cl);
+    else if (tr.dataset.cc != null) pick1('cxCC', tr.dataset.cc);
+    else if (tr.dataset.pr != null) pick1('cxPr', tr.dataset.pr);
     draw();
     $('cxK').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   });
